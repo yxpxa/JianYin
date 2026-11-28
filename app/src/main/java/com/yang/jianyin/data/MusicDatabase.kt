@@ -1,0 +1,161 @@
+package com.yang.jianyin.data
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/**
+ * 本地数据库（系统自带 SQLite，不依赖第三方库）。
+ *
+ * 升级规则：以后加表时，把 VERSION 加 1，并在 migrateTo() 里新增对应分支。
+ * 已安装的旧版本会按顺序自动升级，数据不会丢。
+ */
+class MusicDatabase(context: Context) :
+    SQLiteOpenHelper(context, NAME, null, VERSION) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true) // 删除歌单时自动删除其中的歌曲记录
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        for (v in 1..VERSION) migrateTo(db, v)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        for (v in (oldVersion + 1)..newVersion) migrateTo(db, v)
+    }
+
+    private fun migrateTo(db: SQLiteDatabase, version: Int) {
+        when (version) {
+            // v1 —— 0.0.1：歌曲索引
+            1 -> {
+                db.execSQL(
+                    """
+                    CREATE TABLE tracks (
+                        id            INTEGER PRIMARY KEY NOT NULL,
+                        title         TEXT    NOT NULL,
+                        artist        TEXT,
+                        album         TEXT,
+                        album_id      INTEGER NOT NULL DEFAULT 0,
+                        duration_ms   INTEGER NOT NULL,
+                        path          TEXT    NOT NULL,
+                        mime_type     TEXT,
+                        size          INTEGER NOT NULL DEFAULT 0,
+                        date_modified INTEGER NOT NULL DEFAULT 0,
+                        added_at      INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX idx_tracks_path ON tracks(path)")
+            }
+
+            // v2 —— 0.1.0：歌单、我喜欢、播放历史
+            // 注意：这些表只存歌曲 id，不加指向 tracks 的外键。
+            // 这样即使某首歌暂时从手机上消失，再出现时收藏和歌单记录还在。
+            2 -> {
+                db.execSQL(
+                    """
+                    CREATE TABLE playlists (
+                        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name       TEXT    NOT NULL,
+                        created_at INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE playlist_tracks (
+                        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+                        track_id    INTEGER NOT NULL,
+                        position    INTEGER NOT NULL,
+                        added_at    INTEGER NOT NULL,
+                        PRIMARY KEY (playlist_id, track_id)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE favorites (
+                        track_id INTEGER PRIMARY KEY NOT NULL,
+                        added_at INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE play_history (
+                        track_id   INTEGER PRIMARY KEY NOT NULL,
+                        played_at  INTEGER NOT NULL,
+                        play_count INTEGER NOT NULL DEFAULT 1
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE INDEX idx_history_played_at ON play_history(played_at)")
+            }
+
+            // v3 —— 0.5.0：AI 标签、AI 介绍缓存
+            3 -> {
+                db.execSQL(
+                    """
+                    CREATE TABLE track_tags (
+                        track_id  INTEGER PRIMARY KEY NOT NULL,
+                        tags      TEXT    NOT NULL,   -- 逗号分隔，如：华语,流行,伤感,慢歌,00年代
+                        tagged_at INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE ai_intros (
+                        track_id   INTEGER PRIMARY KEY NOT NULL,
+                        song       TEXT    NOT NULL,
+                        artist     TEXT    NOT NULL,
+                        album      TEXT    NOT NULL,
+                        created_at INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+
+            // v4 —— 0.5.6：同名歌曲的选择（按文件路径记录，歌曲 id 变了也不影响）
+            4 -> {
+                db.execSQL(
+                    """
+                    CREATE TABLE duplicate_choices (
+                        group_key  TEXT PRIMARY KEY NOT NULL, -- 规范化后的歌名
+                        kept_path  TEXT NOT NULL,             -- 保留的那首的路径；"*" 表示全部保留
+                        chosen_at  INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+
+            // v6 —— 0.6.4：歌单可设置"在歌曲库中隐藏"（歌单里的歌不出现在歌曲列表和搜索里）
+            6 -> {
+                db.execSQL("ALTER TABLE playlists ADD COLUMN hide_in_library INTEGER NOT NULL DEFAULT 0")
+            }
+
+            // v5 —— 0.6.1：用户手动修改的歌曲信息（按文件路径记录；不改动音乐文件本身）
+            5 -> {
+                db.execSQL(
+                    """
+                    CREATE TABLE track_overrides (
+                        path       TEXT PRIMARY KEY NOT NULL,
+                        title      TEXT,              -- NULL = 用文件里的
+                        artist     TEXT,
+                        album      TEXT,
+                        updated_at INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+    }
+
+    companion object {
+        private const val NAME = "jianyin.db"
+        const val VERSION = 6
+    }
+}

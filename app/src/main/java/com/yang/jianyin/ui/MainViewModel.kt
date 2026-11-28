@@ -1,0 +1,906 @@
+package com.yang.jianyin.ui
+
+import android.content.IntentSender
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.yang.jianyin.AppContainer
+import com.yang.jianyin.JianYinApp
+import com.yang.jianyin.ai.AiConfig
+import com.yang.jianyin.ai.AiIntro
+import com.yang.jianyin.ai.AiPlaylistResult
+import com.yang.jianyin.ai.PODCAST_NAME
+import com.yang.jianyin.ai.PodcastConfig
+import com.yang.jianyin.ai.PodcastStatus
+import com.yang.jianyin.data.AppSettings
+import com.yang.jianyin.data.PlaylistEq
+import com.yang.jianyin.data.QueueSource
+import com.yang.jianyin.data.SortOrder
+import com.yang.jianyin.data.Track
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.yang.jianyin.library.CoverCandidate
+import com.yang.jianyin.library.CoverEntry
+import com.yang.jianyin.lyrics.DownloadedLyrics
+import com.yang.jianyin.lyrics.Lyrics
+import com.yang.jianyin.library.DuplicateReport
+import com.yang.jianyin.library.Folders
+import com.yang.jianyin.library.MusicFolder
+import com.yang.jianyin.library.ScanState
+import com.yang.jianyin.library.TrackDetailsLoader
+import com.yang.jianyin.lyrics.AlignPoint
+import com.yang.jianyin.lyrics.LyricSync
+import com.yang.jianyin.lyrics.LyricsCandidate
+import com.yang.jianyin.lyrics.LyricsResult
+import com.yang.jianyin.lyrics.LyricsServer
+import com.yang.jianyin.playback.PlayMode
+import com.yang.jianyin.ui.components.ArtworkLoader
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 全 App 共用的 ViewModel：界面上的所有操作都经过这里，再交给仓库/播放器。
+ * 页面不多，用一个 ViewModel 足够，也方便各页面之间共享状态。
+ */
+class MainViewModel(private val c: AppContainer) : ViewModel() {
+
+    private val library = c.library
+    private val player = c.player
+    private val settings = c.settings
+
+    // ---------------- 状态 ----------------
+
+    val tracks: StateFlow<List<Track>> = library.tracks
+    val scanState: StateFlow<ScanState> = library.scanState
+    val playerState = player.state
+    val playlists = library.playlists
+    val playlistVersion: StateFlow<Int> = library.playlistVersion
+    val sleepTimerState = c.sleepTimer.state
+    val effectsState = c.audioEffects.state
+    val themeMode: StateFlow<Int> = settings.themeMode
+    val lyricsTreeUri: StateFlow<String?> = settings.lyricsTreeUri
+    val autoShowLyrics: StateFlow<Boolean> = settings.autoShowLyrics
+    val showLyricOffsetControls: StateFlow<Boolean> = settings.showLyricOffsetControls
+    val onlineLyrics: StateFlow<Boolean> = settings.onlineLyrics
+    val lyricsServer: StateFlow<LyricsServer> = settings.lyricsServer
+    val onlineArtwork: StateFlow<Boolean> = settings.onlineArtwork
+    val loudnessNormalize: StateFlow<Boolean> = settings.loudnessNormalize
+    val headsetAutoplay: StateFlow<Boolean> = settings.headsetAutoplay
+
+    // ---- 文件夹 ----
+    val excludedFolders: StateFlow<Set<String>> = settings.excludedFolders
+
+    /** 所有有歌的文件夹（平铺，按名字排序；排除的也在，标记出来） */
+    val folders: StateFlow<List<MusicFolder>> = combine(library.browsableTracks, settings.excludedFolders) { list, excluded ->
+        Folders.group(list, excluded)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 某个文件夹里的歌（不含子文件夹），按文件名排序 */
+    fun folderTracks(path: String): List<Track> =
+        library.browsableTracks.value.filter { Folders.parentOf(it) == path }.sortedWith(Folders.BY_FILE_NAME)
+
+    fun setFolderExcluded(folder: MusicFolder, excluded: Boolean) {
+        settings.setFolderExcluded(folder.path, excluded)
+        toast(if (excluded) "「${folder.name}」里的歌不再出现在歌曲列表和搜索里" else "已恢复「${folder.name}」")
+    }
+
+    fun restoreExcludedFolder(path: String) = settings.setFolderExcluded(path, false)
+
+    fun setHeadsetAutoplay(enabled: Boolean) = settings.setHeadsetAutoplay(enabled)
+
+    // ---- AI ----
+    val aiConfig: StateFlow<AiConfig> = c.aiSettings.config
+    /** 歌曲 id → 标签（AI 打的或手动改的） */
+    val aiTags: StateFlow<Map<Long, List<String>>> = c.ai.tags
+    /** 正在 AI 打标签的歌曲 id */
+    val aiTaggingIds: StateFlow<Set<Long>> = c.ai.taggingIds
+
+    /** 重复歌曲检查结果 */
+    val duplicates: StateFlow<DuplicateReport> = library.duplicates
+
+    /** id → 歌曲（包括曲库里隐藏的重复歌曲，歌单/我喜欢里的仍可显示和播放） */
+    val trackMap: StateFlow<Map<Long, Track>> = library.allTracks
+        .map { list -> list.associateBy { it.id } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val favoriteIds: StateFlow<Set<Long>> = library.favoriteIds
+        .map { it.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** 我喜欢（只显示手机上还存在的歌） */
+    val favoriteTracks: StateFlow<List<Track>> = combine(library.favoriteIds, trackMap) { ids, map ->
+        ids.mapNotNull { map[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val recentTracks: StateFlow<List<Track>> = combine(library.recentIds, trackMap) { ids, map ->
+        ids.mapNotNull { map[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _sortOrder = MutableStateFlow(SortOrder.fromOrdinal(settings.sortOrder))
+    val sortOrder: StateFlow<SortOrder> = _sortOrder.asStateFlow()
+
+    /** 歌曲标签页显示的列表（按当前排序方式） */
+    val sortedTracks: StateFlow<List<Track>> = combine(tracks, _sortOrder) { list, order ->
+        if (order == SortOrder.TITLE) list else list.sortedWith(order.comparator())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _showBackgroundHint = MutableStateFlow(isHuaweiFamily() && !settings.backgroundHintDismissed)
+    /** 首页是否显示"华为后台设置"提示 */
+    val showBackgroundHint: StateFlow<Boolean> = _showBackgroundHint.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** 一次性提示（底部弹出的 Snackbar） */
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    fun toast(message: String) {
+        _messages.tryEmit(message)
+    }
+
+    init {
+        // 播放出错（文件被删除、损坏）时的提示
+        viewModelScope.launch { player.errors.collect { toast(it) } }
+        // AI 播客：自动关闭、生成失败等提示
+        viewModelScope.launch { c.aiPodcast.messages.collect { toast(it) } }
+    }
+
+    // ---------------- 启动与扫描 ----------------
+
+    private var initialized = false
+
+    /** 拿到读取音乐的权限后调用：加载数据 → 首次使用/规则升级时自动扫描 → 恢复上次播放 */
+    fun onPermissionGranted() {
+        if (initialized) return
+        initialized = true
+        viewModelScope.launch {
+            player.connect()
+            library.loadFromDatabase()
+            runCatching { c.ai.load() }
+            if (library.tracks.value.isEmpty() || settings.scanRulesVersion < AppSettings.SCAN_RULES_VERSION) {
+                scanAndRemember()
+            }
+            restoreLastPlayed()
+        }
+        watchAutoTag()
+    }
+
+    /** 播放一首还没有标签的歌时，自动让 AI 打标签（设置里可关闭） */
+    private fun watchAutoTag() {
+        viewModelScope.launch {
+            playerState
+                .filter { it.isPlaying }
+                .map { it.currentTrackId }
+                .distinctUntilChanged()
+                .collect { id ->
+                    val config = aiConfig.value
+                    if (id == null || !config.ready || !config.autoTag) return@collect
+                    val track = trackMap.value[id] ?: return@collect
+                    c.ai.autoTag(track)
+                }
+        }
+    }
+
+    fun rescan() {
+        viewModelScope.launch {
+            scanAndRemember()
+            c.lyrics.invalidate() // 顺便刷新歌词（可能新放了 .lrc 文件）
+        }
+    }
+
+    private suspend fun scanAndRemember() {
+        library.scan()
+        if (library.scanState.value is ScanState.Done) {
+            settings.scanRulesVersion = AppSettings.SCAN_RULES_VERSION
+        }
+    }
+
+    // ---------------- 重复歌曲 ----------------
+
+    /** 同名歌曲：保留 keptPath 这首（"*" = 全部保留，null = 撤销选择） */
+    fun setDuplicateChoice(groupKey: String, keptPath: String?) {
+        viewModelScope.launch { library.setDuplicateChoice(groupKey, keptPath) }
+    }
+
+    /**
+     * 删除歌曲文件：Android 11 及以上返回系统的删除确认请求（由界面弹出系统对话框，用户确认后才删除）；
+     * 更早的系统不支持，返回 null（界面提示到文件管理里删除）。
+     */
+    fun deleteFilesRequest(tracks: List<Track>): IntentSender? {
+        if (tracks.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return MediaStore.createDeleteRequest(c.appContext.contentResolver, tracks.map { it.contentUri }).intentSender
+    }
+
+    /** 系统删除对话框返回后调用：确认删除了就重新扫描 */
+    fun onFilesDeleted(deleted: Boolean) {
+        if (!deleted) return
+        viewModelScope.launch {
+            scanAndRemember()
+            toast("已删除")
+        }
+    }
+
+    fun consumeScanState() = library.consumeScanState()
+
+    private suspend fun restoreLastPlayed() {
+        val id = settings.lastTrackId
+        if (id == AppSettings.NONE) return
+        // 优先恢复上次保存的播放队列（含"下一首播放"、手动加入/移除的歌）；已删除的歌跳过
+        val saved = settings.lastQueue
+        if (saved.isNotEmpty()) {
+            val all = library.allTracks.value.associateBy { it.id }
+            val queue = saved.mapNotNull { all[it] }
+            val index = queue.indexOfFirst { it.id == id }
+            if (index >= 0) {
+                player.restore(queue, index, settings.lastPositionMs)
+                return
+            }
+        }
+        // 按上次的播放来源恢复播放列表（歌单、我喜欢），这样顶部显示的来源和实际列表一致
+        val all = library.allTracks.value.associateBy { it.id }
+        val source = settings.queueSource.value
+        val list = when {
+            source?.isPlaylist == true -> library.playlistTrackIds(source.playlistId).mapNotNull { all[it] }
+            source == QueueSource.FAVORITES -> library.favoriteIds.value.mapNotNull { all[it] }
+            else -> null
+        }?.takeIf { l -> l.any { it.id == id } } ?: tracks.value.also {
+            if (source != null && source != QueueSource.ALL) settings.setQueueSource(QueueSource.ALL)
+        }
+        val index = list.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            player.restore(list, index, settings.lastPositionMs)
+        } else {
+            // 上次播的是曲库里隐藏的重复歌曲（比如从歌单里播的）：只恢复这一首
+            library.allTracks.value.firstOrNull { it.id == id }
+                ?.let { player.restore(listOf(it), 0, settings.lastPositionMs) }
+        }
+    }
+
+    // ---------------- 播放控制 ----------------
+
+    /** 当前播放列表来自哪里（播放页顶部、通知栏显示） */
+    val queueSource: StateFlow<QueueSource?> = settings.queueSource
+
+    /** 记下播放来源；来自歌单时应用歌单指定的均衡器 */
+    private fun setSource(source: QueueSource?) {
+        settings.setQueueSource(source)
+        c.audioEffects.refreshOverride()
+    }
+
+    /** 以 [list] 为播放队列，从 [track] 开始播放 */
+    fun play(track: Track, list: List<Track>, source: QueueSource? = null) {
+        val index = list.indexOfFirst { it.id == track.id }
+        if (index >= 0) {
+            setSource(source)
+            player.playQueue(list, index)
+        }
+    }
+
+    /** 随机播放整个列表：切到随机模式，从随机一首开始 */
+    fun shuffleAll(list: List<Track>, source: QueueSource? = null) {
+        if (list.isEmpty()) return
+        setSource(source)
+        player.setPlayMode(PlayMode.SHUFFLE)
+        player.playQueue(list, list.indices.random())
+    }
+
+    /** 播放整个列表（随机模式下从随机一首开始） */
+    fun playAll(list: List<Track>, source: QueueSource? = null) {
+        if (list.isEmpty()) return
+        setSource(source)
+        val start = if (playerState.value.playMode == PlayMode.SHUFFLE) list.indices.random() else 0
+        player.playQueue(list, start)
+    }
+
+    // ---- 歌单指定的均衡器 ----
+
+    fun playlistEq(playlistId: Long): PlaylistEq = settings.playlistEq(playlistId)
+
+    fun setPlaylistEq(playlistId: Long, eq: PlaylistEq) {
+        settings.setPlaylistEq(playlistId, eq)
+        c.audioEffects.refreshOverride() // 正在播放这个歌单时立即生效
+        toast(if (eq is PlaylistEq.FollowGlobal) "这个歌单使用全局均衡器设置" else "已为这个歌单设置均衡器")
+    }
+
+    /** 取消当前生效的单曲/歌单均衡器（均衡器页顶部按钮） */
+    fun clearActiveEq() {
+        c.audioEffects.clearActiveOverride()?.let { toast(it) }
+    }
+
+    // ---- 单曲指定的均衡器（优先级最高） ----
+
+    fun trackEq(trackId: Long): PlaylistEq = settings.trackEq(trackId)
+
+    fun setTrackEq(trackId: Long, eq: PlaylistEq) {
+        settings.setTrackEq(trackId, eq)
+        c.audioEffects.refreshOverride() // 正在播放这首时立即生效
+        toast(if (eq is PlaylistEq.FollowGlobal) "这首歌不再单独指定均衡器" else "已为这首歌单独指定均衡器")
+    }
+
+    /** 当前全局均衡器的频段和低音（"保存当前设置"给歌单用） */
+    fun currentEqSnapshot(): PlaylistEq.Custom? {
+        val st = effectsState.value
+        if (!st.available) return null
+        return PlaylistEq.Custom(st.bands.map { it.levelMb }, st.bassStrength)
+    }
+
+    // ---------------- 播放队列 ----------------
+
+    val queue = player.queue
+
+    fun playQueueItem(index: Int) = player.playQueueItem(index)
+
+    fun removeQueueItem(index: Int) = player.removeQueueItem(index)
+
+    fun playNext(track: Track) {
+        val service = c.servicePlayer
+        if (service != null && service.shuffleModeEnabled && service.mediaItemCount > 0) {
+            // 随机模式：直接改随机顺序，保证真的是下一首
+            com.yang.jianyin.playback.ShufflePlayNext.insert(service, track)
+        } else {
+            player.playNext(track)
+        }
+        toast("「${track.title}」将在下一首播放")
+    }
+
+    fun addToQueue(track: Track) {
+        player.addToQueue(track)
+        toast("已添加到播放队列")
+    }
+
+    fun togglePlay() {
+        if (!playerState.value.hasMedia) {
+            tracks.value.takeIf { it.isNotEmpty() }?.let { player.playQueue(it, 0) }
+        } else {
+            player.togglePlayPause()
+        }
+    }
+
+    fun next() = player.next()
+    fun previous() = player.previous()
+    fun seekTo(positionMs: Long) = player.seekTo(positionMs)
+    fun setPlayMode(mode: PlayMode) = player.setPlayMode(mode)
+    fun currentPositionMs(): Long = player.currentPositionMs()
+
+    // ---------------- 排序 / 主题 ----------------
+
+    fun setSortOrder(order: SortOrder) {
+        settings.sortOrder = order.ordinal
+        _sortOrder.value = order
+    }
+
+    fun setThemeMode(mode: Int) = settings.setThemeMode(mode)
+
+    fun dismissBackgroundHint() {
+        settings.backgroundHintDismissed = true
+        _showBackgroundHint.value = false
+    }
+
+    // ---------------- 我喜欢 / 最近播放 ----------------
+
+    fun toggleFavorite(trackId: Long) {
+        val wasFavorite = trackId in favoriteIds.value
+        library.toggleFavorite(trackId)
+        toast(if (wasFavorite) "已取消喜欢" else "已添加到我喜欢")
+    }
+
+    fun clearHistory() {
+        library.clearHistory()
+        toast("已清空最近播放")
+    }
+
+    // ---------------- 歌单 ----------------
+
+    fun createPlaylist(name: String, trackIds: List<Long> = emptyList()) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            library.createPlaylist(clean, trackIds)
+            toast(if (trackIds.isEmpty()) "已新建歌单「$clean」" else "已新建歌单「$clean」并添加 ${trackIds.size} 首")
+        }
+    }
+
+    fun addToPlaylist(playlistId: Long, trackIds: List<Long>) {
+        viewModelScope.launch {
+            val added = library.addToPlaylist(playlistId, trackIds)
+            toast(if (added > 0) "已添加 $added 首到歌单" else "歌曲已经在这个歌单里了")
+        }
+    }
+
+    fun removeFromPlaylist(playlistId: Long, trackId: Long) = library.removeFromPlaylist(playlistId, trackId)
+
+    /** 保存拖动排序后的歌单顺序 */
+    fun reorderPlaylist(playlistId: Long, orderedIds: List<Long>) {
+        library.reorderPlaylist(playlistId, orderedIds)
+        toast("已保存歌单顺序")
+    }
+
+    /** 歌单里的歌是否在歌曲库（歌曲列表、搜索）中隐藏 */
+    fun setPlaylistHidden(playlistId: Long, hidden: Boolean) {
+        library.setPlaylistHidden(playlistId, hidden)
+        toast(if (hidden) "这个歌单里的歌不再出现在歌曲列表和搜索中" else "这个歌单里的歌恢复在歌曲列表中显示")
+    }
+
+    fun renamePlaylist(playlistId: Long, name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) library.renamePlaylist(playlistId, clean)
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        library.deletePlaylist(playlistId)
+        toast("已删除歌单")
+    }
+
+    /** 歌单里的歌（只返回手机上还存在的） */
+    suspend fun playlistTracks(playlistId: Long): List<Track> {
+        val map = trackMap.value
+        return library.playlistTrackIds(playlistId).mapNotNull { map[it] }
+    }
+
+    // ---------------- 睡眠定时器 ----------------
+
+    fun startSleepTimer(minutes: Int) {
+        c.sleepTimer.start(minutes)
+        toast("$minutes 分钟后停止播放")
+    }
+
+    fun stopAfterCurrentSong() {
+        c.sleepTimer.stopAfterCurrentSong()
+        toast("播完当前歌曲后停止")
+    }
+
+    fun cancelSleepTimer() {
+        c.sleepTimer.cancel()
+        toast("已取消睡眠定时")
+    }
+
+    // ---------------- 均衡器 ----------------
+
+    fun setEqEnabled(enabled: Boolean) = c.audioEffects.setEnabled(enabled)
+    fun setEqBand(band: Int, levelMb: Int) = c.audioEffects.setBandLevel(band, levelMb)
+    fun useEqPreset(index: Int) = c.audioEffects.usePreset(index)
+    fun setBassStrength(strength: Int) = c.audioEffects.setBassStrength(strength)
+    fun resetEq() = c.audioEffects.reset()
+
+    // ---------------- 歌词 ----------------
+
+    /** 加载歌词：先本地，找不到再在线搜索（设置里可关闭），在线找到的自动保存到本地 */
+    suspend fun loadLyrics(trackId: Long): LyricsResult {
+        // 直接查最新的曲库（刚修改过歌曲信息时 trackMap 可能还没来得及更新）
+        val track = library.allTracks.value.firstOrNull { it.id == trackId }
+            ?: trackMap.value[trackId]
+            ?: return LyricsResult.NOT_FOUND
+        return c.lyrics.load(track)
+    }
+
+    /** 删除这首歌从网上下载的歌词（歌词不对时） */
+    fun deleteDownloadedLyrics(trackId: Long, onDone: () -> Unit) {
+        val track = trackMap.value[trackId] ?: return
+        viewModelScope.launch {
+            c.lyrics.deleteDownloaded(track)
+            toast("已删除这首歌的网络歌词")
+            onDone()
+        }
+    }
+
+    fun setOnlineLyrics(enabled: Boolean) {
+        settings.setOnlineLyrics(enabled)
+        if (enabled) c.lyrics.invalidate() // 让之前"没找到"的歌重新尝试
+    }
+
+    fun setLyricsServer(server: LyricsServer) {
+        if (server == lyricsServer.value) return
+        settings.setLyricsServer(server)
+        viewModelScope.launch {
+            c.lyrics.onServerChanged()
+            toast("歌词服务器：${server.label}")
+        }
+    }
+
+    // ---- 已下载的封面和歌词 ----
+
+    suspend fun downloadedCovers(): List<CoverEntry> =
+        withContext(Dispatchers.IO) { c.onlineArtwork.listEntries(library.allTracks.value) }
+
+    fun deleteCover(entry: CoverEntry, onDone: () -> Unit) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { c.onlineArtwork.deleteEntry(entry) }
+            entry.track?.let { ArtworkLoader.invalidateTrack(it.id) } ?: ArtworkLoader.invalidate()
+            toast("已删除这张封面")
+            onDone()
+        }
+    }
+
+    suspend fun downloadedLyricsList(): List<DownloadedLyrics> = c.lyrics.listDownloaded(library.allTracks.value)
+
+    suspend fun readDownloadedLyrics(key: String): Lyrics? = c.lyrics.readByKey(key)
+
+    fun deleteLyricsEntry(entry: DownloadedLyrics, onDone: () -> Unit) {
+        viewModelScope.launch {
+            val track = entry.track
+            if (track != null) c.lyrics.deleteDownloaded(track) else c.lyrics.deleteByKey(entry.key)
+            toast("已删除这份歌词")
+            onDone()
+        }
+    }
+
+    // ---- 修改歌词（改错别字） ----
+
+    /** 保存修改后的歌词（单独保存，优先级最高，不改动原来的歌词文件） */
+    fun saveEditedLyrics(trackId: Long, lyrics: Lyrics, onDone: () -> Unit) {
+        val track = trackMap.value[trackId] ?: return
+        viewModelScope.launch {
+            c.lyrics.saveEdited(track, lyrics)
+            toast("歌词已保存")
+            onDone()
+        }
+    }
+
+    /** 保存修改后的歌词原文（含标签、开头说明，可改时间、增删行） */
+    fun saveEditedLyricsRaw(trackId: Long, text: String, onDone: () -> Unit) {
+        val track = trackMap.value[trackId] ?: return
+        viewModelScope.launch {
+            val result = c.lyrics.saveEditedRaw(track, text)
+            if (result == null) {
+                toast("没有找到带时间的歌词行（格式如 [01:23.45]歌词），没有保存")
+            } else {
+                toast("歌词已保存")
+                onDone()
+            }
+        }
+    }
+
+    suspend fun readDownloadedLyricsRaw(key: String): String? = c.lyrics.readRawByKey(key)
+
+    /** 撤销修改，恢复为原来的歌词 */
+    fun removeEditedLyrics(trackId: Long, onDone: () -> Unit) {
+        val track = trackMap.value[trackId] ?: return
+        viewModelScope.launch {
+            c.lyrics.removeEdited(track)
+            toast("已恢复原来的歌词")
+            onDone()
+        }
+    }
+
+    // ---- 音量均衡 ----
+
+    fun setLoudnessNormalize(enabled: Boolean) {
+        settings.setLoudnessNormalize(enabled)
+        c.loudness.onTrackChanged() // 立即对当前这首生效
+    }
+
+    // ---- 在线封面 ----
+
+    /** "更换封面"：在多个服务器上搜索候选（失败抛出异常，信息可直接显示） */
+    suspend fun searchCovers(title: String, artist: String): List<CoverCandidate> =
+        withContext(Dispatchers.IO) { c.onlineArtwork.searchCandidates(title, artist) }
+
+    /** 下载预览小图（"更换封面"列表用） */
+    suspend fun loadCoverPreview(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = c.onlineArtwork.download(url)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+
+    /** 用选中的网络图片作为这首歌的封面 */
+    fun setCoverFromCandidate(trackId: Long, candidate: CoverCandidate, onDone: () -> Unit) {
+        val track = trackMap.value[trackId] ?: return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { c.onlineArtwork.saveCustomFromUrl(track, candidate.imageUrl) }.isSuccess
+            }
+            if (ok) ArtworkLoader.invalidateTrack(trackId)
+            toast(if (ok) "已更换封面" else "图片下载失败，换一张试试")
+            onDone()
+        }
+    }
+
+    /** 用相册里的图片作为这首歌的封面 */
+    fun setCoverFromUri(trackId: Long, uri: Uri, onDone: () -> Unit) {
+        val track = trackMap.value[trackId] ?: return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { c.onlineArtwork.saveCustomFromUri(track, uri) }.isSuccess
+            }
+            if (ok) ArtworkLoader.invalidateTrack(trackId)
+            toast(if (ok) "已更换封面" else "这张图片无法使用")
+            onDone()
+        }
+    }
+
+    /** 这首歌是否有手动设置的封面 */
+    suspend fun hasCustomCover(trackId: Long): Boolean {
+        val track = trackMap.value[trackId] ?: return false
+        return withContext(Dispatchers.IO) { c.onlineArtwork.customFile(track) != null }
+    }
+
+    /** 删除手动设置的封面，恢复默认 */
+    fun removeCustomCover(trackId: Long, onDone: () -> Unit) {
+        val track = trackMap.value[trackId] ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { c.onlineArtwork.removeCustom(track) }
+            ArtworkLoader.invalidateTrack(trackId)
+            toast("已恢复默认封面")
+            onDone()
+        }
+    }
+
+    fun setOnlineArtwork(enabled: Boolean) = settings.setOnlineArtwork(enabled)
+
+    suspend fun downloadedArtworkCount(): Int = withContext(Dispatchers.IO) { c.onlineArtwork.downloadedCount() }
+
+    fun clearDownloadedArtwork(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { c.onlineArtwork.clear() }
+            ArtworkLoader.invalidate()
+            toast("已清除下载的封面")
+            onDone()
+        }
+    }
+
+    suspend fun downloadedLyricsCount(): Int = c.lyrics.downloadedCount()
+
+    fun clearDownloadedLyrics(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            c.lyrics.clearDownloaded()
+            toast("已清除下载的歌词")
+            onDone()
+        }
+    }
+
+    fun setAutoShowLyrics(enabled: Boolean) = settings.setAutoShowLyrics(enabled)
+
+    fun setShowLyricOffsetControls(show: Boolean) = settings.setShowLyricOffsetControls(show)
+
+    // ---- 歌词对齐 ----
+
+    fun lyricSync(trackId: Long): LyricSync = settings.lyricSync(trackId)
+
+    fun setLyricSync(trackId: Long, sync: LyricSync) = settings.setLyricSync(trackId, sync)
+
+    /** 上一次"点一句对齐"的点（两点对齐时作为第一点） */
+    fun lyricAnchor(trackId: Long): AlignPoint? = settings.lyricAnchor(trackId)
+
+    /** 点一句对齐：这句（歌词时间 lyricTimeMs）是在 positionMs 时唱的。返回新的对齐设置 */
+    fun alignLyricLine(trackId: Long, lyricTimeMs: Long, positionMs: Long): LyricSync {
+        val sync = LyricSync.alignOne(settings.lyricSync(trackId), lyricTimeMs, positionMs)
+        settings.setLyricSync(trackId, sync)
+        settings.setLyricAnchor(trackId, AlignPoint(lyricTimeMs, positionMs))
+        return sync
+    }
+
+    /**
+     * 两点对齐：用上一次对齐的那句 + 这一句，同时校正速度和平移。
+     * 两点太近或结果不合理时返回 null（界面提示），不改动当前设置。
+     */
+    fun alignLyricTwoPoints(trackId: Long, lyricTimeMs: Long, positionMs: Long): LyricSync? {
+        val first = settings.lyricAnchor(trackId) ?: return null
+        val sync = LyricSync.alignTwo(first.lyricTimeMs, first.positionMs, lyricTimeMs, positionMs) ?: return null
+        settings.setLyricSync(trackId, sync)
+        settings.setLyricAnchor(trackId, AlignPoint(lyricTimeMs, positionMs))
+        return sync
+    }
+
+    /** 恢复为不调整 */
+    fun resetLyricSync(trackId: Long) {
+        settings.setLyricSync(trackId, LyricSync())
+        settings.setLyricAnchor(trackId, null)
+    }
+
+    // ---- 换一份歌词 ----
+
+    /** 在两个歌词服务器上搜索候选（失败抛出异常，信息可直接显示） */
+    suspend fun searchLyricsCandidates(trackId: Long, title: String, artist: String?): List<LyricsCandidate> {
+        val track = trackMap.value[trackId] ?: return emptyList()
+        return c.lyrics.searchCandidates(track, title, artist)
+    }
+
+    /** 选用一份歌词：保存到本地，同时清除这首歌之前的对齐调整（换了歌词，旧的调整不再适用） */
+    fun useLyricsCandidate(trackId: Long, candidate: LyricsCandidate, onDone: () -> Unit) {
+        val track = trackMap.value[trackId] ?: return
+        viewModelScope.launch {
+            try {
+                c.lyrics.useCandidate(track, candidate)
+                resetLyricSync(trackId)
+                toast("已换成这份歌词")
+            } catch (e: Exception) {
+                toast("保存失败：${e.message ?: e.javaClass.simpleName}")
+            }
+            onDone()
+        }
+    }
+
+    /** 设置（或清除）歌词文件夹 */
+    fun setLyricsFolder(uri: String?) {
+        settings.setLyricsTreeUri(uri)
+        c.lyrics.invalidate()
+    }
+
+    // ---------------- 修改歌曲信息 ----------------
+
+    /** 扫描得到的原始信息（文件里的标签或文件名） */
+    fun originalTrack(trackId: Long): Track? = library.originalOf(trackId)
+
+    /** 这首歌是否手动改过信息 */
+    fun isTrackEdited(track: Track): Boolean = library.isEdited(track)
+
+    /**
+     * 修改歌曲信息（只保存在简音里，不改动音乐文件）。
+     * 改完后：歌词、封面按新信息重新查找；AI 介绍重新生成；播放页和通知栏立即更新。
+     */
+    fun editTrackInfo(trackId: Long, title: String, artist: String?, album: String?, onDone: () -> Unit = {}) {
+        if (title.isBlank()) {
+            toast("歌名不能为空")
+            return
+        }
+        viewModelScope.launch {
+            val updated = library.editTrack(trackId, title, artist, album)
+            afterTrackInfoChanged(trackId, updated)
+            toast("已保存歌曲信息")
+            onDone()
+        }
+    }
+
+    /** 恢复为文件里的原始信息 */
+    fun restoreTrackInfo(trackId: Long, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            val restored = library.restoreTrack(trackId)
+            afterTrackInfoChanged(trackId, restored)
+            toast("已恢复原始信息")
+            onDone()
+        }
+    }
+
+    private suspend fun afterTrackInfoChanged(trackId: Long, track: Track?) {
+        c.lyrics.invalidate() // 歌词按新的歌名歌手重新查找
+        ArtworkLoader.invalidateTrack(trackId) // 封面按新的歌名歌手重新查找
+        runCatching { c.ai.forgetIntro(trackId) }
+        if (track != null) player.updateTrack(track)
+    }
+
+    // ---------------- 歌曲详情 ----------------
+
+    /** 歌曲详情：标签、码率、采样率、文件大小、路径、歌词来源、标签 */
+    suspend fun trackDetails(track: Track): List<Pair<String, String>> {
+        // 只查本地（含已下载的），不因为打开详情而联网
+        val lyrics = c.lyrics.load(track, allowOnline = false)
+        // 只显示歌词来源；没找到就不显示这一行
+        val label = if (lyrics.found) lyrics.description.removePrefix("歌词来自") else null
+        val rows = TrackDetailsLoader.load(c.appContext, track, label)
+        val tags = aiTags.value[track.id] ?: return rows
+        // AI 标签放在"路径"前面
+        val insertAt = rows.indexOfFirst { it.first == "路径" }.takeIf { it >= 0 } ?: rows.size
+        return rows.toMutableList().apply { add(insertAt, "标签" to tags.joinToString("、")) }
+    }
+
+    // ---------------- AI ----------------
+
+    fun updateAiConfig(transform: (AiConfig) -> AiConfig) = c.aiSettings.update(transform)
+
+    // ---------------- AI 播客 ----------------
+
+    val podcastConfig: StateFlow<PodcastConfig> = c.aiPodcast.settings.config
+    val podcastStatus: StateFlow<PodcastStatus> = c.aiPodcast.status
+
+    fun updatePodcastConfig(transform: (PodcastConfig) -> PodcastConfig) = c.aiPodcast.settings.update(transform)
+
+    /** 开关 AI 播客（设置页、播放页菜单共用） */
+    fun setPodcastEnabled(on: Boolean) {
+        c.aiPodcast.setEnabled(on)
+        when {
+            on && !aiConfig.value.ready -> toast("$PODCAST_NAME 需要先开启 AI 文字（DeepSeek）并填写 Key，用来写剧本")
+            on && podcastConfig.value.engine.isVolc && podcastConfig.value.apiKey.isBlank() ->
+                toast("$PODCAST_NAME 已开启；没填火山引擎 Key，会先用 DeepSeek 语音")
+            else -> toast(if (on) "$PODCAST_NAME 已开启" else "$PODCAST_NAME 已关闭")
+        }
+    }
+
+    /** 现在就给当前歌曲播一段 */
+    fun podcastPlayNow() {
+        val id = playerState.value.currentTrackId ?: return
+        when {
+            !aiConfig.value.ready -> toast("$PODCAST_NAME 需要先开启 AI 文字（DeepSeek）并填写 Key")
+            !podcastConfig.value.enabled -> toast("请先在设置里开启 $PODCAST_NAME")
+            else -> c.aiPodcast.playNow(id)
+        }
+    }
+
+    fun podcastSkip() = c.aiPodcast.skip()
+
+    /** 单独设置了"不播 AI 播客"的歌 */
+    val podcastMuted: StateFlow<Set<Long>> = c.aiPodcast.settings.mutedTracks
+
+    fun setPodcastMuted(track: Track, muted: Boolean) {
+        c.aiPodcast.setMuted(track.id, muted)
+        toast(if (muted) "「${track.title}」不再播放 $PODCAST_NAME" else "「${track.title}」恢复 $PODCAST_NAME")
+    }
+
+    /** 测试当前选的语音服务（设置 → 语音服务 弹窗里用），返回结果文字 */
+    suspend fun testPodcast(): String = c.aiPodcast.test()
+
+    suspend fun podcastCacheInfo(): Triple<Int, Long, Int> = c.aiPodcast.cacheInfo()
+
+    suspend fun podcastCacheList(): List<com.yang.jianyin.ai.AiPodcast.CacheEntry> = c.aiPodcast.listCache()
+
+    fun deletePodcastEntry(key: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            c.aiPodcast.deleteEntry(key)
+            toast("已删除，下次播放这首歌会重新生成")
+            onDone()
+        }
+    }
+
+    /** 暂停音乐（试听 AI 播客时用） */
+    fun pauseMusic() = player.pause()
+
+    fun clearPodcastCache(onDone: () -> Unit) {
+        viewModelScope.launch {
+            c.aiPodcast.clearCache()
+            toast("已清除 $PODCAST_NAME 缓存")
+            onDone()
+        }
+    }
+
+    /** 查询 DeepSeek 余额（能查到说明 Key 和网络都没问题），返回结果文字 */
+    suspend fun aiBalance(): String = try {
+        c.deepSeek.balance()
+    } catch (e: Exception) {
+        "查询失败：${e.message ?: e.javaClass.simpleName}"
+    }
+
+    /** 从 DeepSeek 获取可用模型列表；失败返回 null */
+    suspend fun aiModels(): List<com.yang.jianyin.ai.DeepSeekClient.ModelInfo>? =
+        runCatching { c.deepSeek.listModels() }.getOrNull()
+
+    /** 让 AI 给这首歌重新判断标签（不保存，由编辑弹窗"保存"）；失败抛出 AiException */
+    suspend fun aiTagTrack(track: Track): List<String> = c.ai.suggestTags(track)
+
+    /** 保存手动修改的标签；空列表 = 删除标签 */
+    fun saveTags(trackId: Long, tags: List<String>) {
+        viewModelScope.launch {
+            c.ai.saveTags(trackId, tags)
+            toast("标签已保存")
+        }
+    }
+
+    /** 一句话生成歌单（失败抛出 AiException，信息可直接显示） */
+    suspend fun generateAiPlaylist(request: String, count: Int): AiPlaylistResult =
+        c.ai.generatePlaylist(request, count, tracks.value)
+
+    suspend fun aiIntro(track: Track, refresh: Boolean): AiIntro = c.ai.intro(track, refresh)
+
+    /** 本地保存过的 AI 介绍（不联网） */
+    suspend fun cachedAiIntro(trackId: Long): AiIntro? = c.ai.cachedIntro(trackId)
+
+    companion object {
+        fun isHuaweiFamily(): Boolean {
+            val m = Build.MANUFACTURER.lowercase()
+            return m.contains("huawei") || m.contains("honor")
+        }
+
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as JianYinApp
+                MainViewModel(app.container)
+            }
+        }
+    }
+}

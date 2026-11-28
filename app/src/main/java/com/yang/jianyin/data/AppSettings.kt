@@ -1,0 +1,318 @@
+package com.yang.jianyin.data
+
+import com.yang.jianyin.lyrics.AlignPoint
+import com.yang.jianyin.lyrics.LyricSync
+import com.yang.jianyin.lyrics.LyricsServer
+import android.content.Context
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** 少量键值设置（SharedPreferences）。界面需要实时响应的设置用 StateFlow 暴露。 */
+class AppSettings(context: Context) {
+
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    // ---------------- 上次播放 ----------------
+
+    val lastTrackId: Long
+        get() = prefs.getLong(KEY_LAST_TRACK_ID, NONE)
+
+    val lastPositionMs: Long
+        get() = prefs.getLong(KEY_LAST_POSITION_MS, 0L)
+
+    fun saveLastPlayed(trackId: Long, positionMs: Long) {
+        prefs.edit {
+            putLong(KEY_LAST_TRACK_ID, trackId)
+            putLong(KEY_LAST_POSITION_MS, positionMs.coerceAtLeast(0L))
+        }
+    }
+
+    /**
+     * 上次的播放队列（歌曲 id，按播放器里的顺序）。
+     * 每次队列变化（换歌单、下一首播放、移除）都会保存，下次打开原样恢复。
+     */
+    val lastQueue: List<Long>
+        get() = prefs.getString(KEY_LAST_QUEUE, null)
+            ?.split(',')
+            ?.mapNotNull { it.toLongOrNull() }
+            .orEmpty()
+
+    fun saveLastQueue(ids: List<Long>) {
+        prefs.edit { putString(KEY_LAST_QUEUE, ids.joinToString(",")) }
+    }
+
+    // ---------------- 播放 ----------------
+
+    /** 播放模式（PlayMode 的序号），默认 0 = 列表循环 */
+    var playMode: Int
+        get() = prefs.getInt(KEY_PLAY_MODE, 0)
+        set(value) = prefs.edit { putInt(KEY_PLAY_MODE, value) }
+
+    private val _headsetAutoplay = MutableStateFlow(prefs.getBoolean(KEY_HEADSET_AUTOPLAY, false))
+
+    /** 插上耳机或连上蓝牙耳机时自动继续播放（默认关闭） */
+    val headsetAutoplay: StateFlow<Boolean> = _headsetAutoplay.asStateFlow()
+
+    fun setHeadsetAutoplay(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_HEADSET_AUTOPLAY, enabled) }
+        _headsetAutoplay.value = enabled
+    }
+
+    // ---------------- 音乐库 ----------------
+
+    private val _excludedFolders = MutableStateFlow(prefs.getStringSet(KEY_EXCLUDED_FOLDERS, emptySet()).orEmpty().toSet())
+
+    /** 排除的文件夹（绝对路径）：里面的歌（含子文件夹）不在歌曲列表和搜索里显示 */
+    val excludedFolders: StateFlow<Set<String>> = _excludedFolders.asStateFlow()
+
+    fun setFolderExcluded(folder: String, excluded: Boolean) {
+        val new = if (excluded) _excludedFolders.value + folder else _excludedFolders.value - folder
+        prefs.edit { putStringSet(KEY_EXCLUDED_FOLDERS, new) }
+        _excludedFolders.value = new
+    }
+
+    /**
+     * 上次完整扫描时的扫描规则版本。
+     * 扫描规则改进后把 SCAN_RULES_VERSION 加 1，App 启动时会自动重扫一次。
+     */
+    var scanRulesVersion: Int
+        get() = prefs.getInt(KEY_SCAN_RULES_VERSION, 0)
+        set(value) = prefs.edit { putInt(KEY_SCAN_RULES_VERSION, value) }
+
+    /** 歌曲列表排序方式（SortOrder 的序号） */
+    var sortOrder: Int
+        get() = prefs.getInt(KEY_SORT_ORDER, 0)
+        set(value) = prefs.edit { putInt(KEY_SORT_ORDER, value) }
+
+    // ---------------- 外观 ----------------
+
+    private val _themeMode = MutableStateFlow(prefs.getInt(KEY_THEME_MODE, THEME_SYSTEM))
+
+    /** 主题：0 跟随系统，1 浅色，2 深色 */
+    val themeMode: StateFlow<Int> = _themeMode.asStateFlow()
+
+    fun setThemeMode(mode: Int) {
+        prefs.edit { putInt(KEY_THEME_MODE, mode) }
+        _themeMode.value = mode
+    }
+
+    /** 首页的"华为后台设置"提示是否已关闭 */
+    var backgroundHintDismissed: Boolean
+        get() = prefs.getBoolean(KEY_BG_HINT_DISMISSED, false)
+        set(value) = prefs.edit { putBoolean(KEY_BG_HINT_DISMISSED, value) }
+
+    // ---------------- 歌词 ----------------
+
+    private val _lyricsTreeUri = MutableStateFlow(prefs.getString(KEY_LYRICS_TREE, null))
+
+    /** 用户授权的歌词文件夹（SAF 树 URI） */
+    val lyricsTreeUri: StateFlow<String?> = _lyricsTreeUri.asStateFlow()
+
+    fun setLyricsTreeUri(uri: String?) {
+        prefs.edit { if (uri == null) remove(KEY_LYRICS_TREE) else putString(KEY_LYRICS_TREE, uri) }
+        _lyricsTreeUri.value = uri
+    }
+
+    private val _autoShowLyrics = MutableStateFlow(prefs.getBoolean(KEY_AUTO_SHOW_LYRICS, true))
+
+    /** 播放页找到歌词时自动显示歌词（否则显示封面） */
+    val autoShowLyrics: StateFlow<Boolean> = _autoShowLyrics.asStateFlow()
+
+    fun setAutoShowLyrics(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_AUTO_SHOW_LYRICS, enabled) }
+        _autoShowLyrics.value = enabled
+    }
+
+    private val _onlineLyrics = MutableStateFlow(prefs.getBoolean(KEY_ONLINE_LYRICS, true))
+
+    /** 本地找不到歌词时，是否从网上搜索（找到后保存到本地） */
+    val onlineLyrics: StateFlow<Boolean> = _onlineLyrics.asStateFlow()
+
+    fun setOnlineLyrics(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_ONLINE_LYRICS, enabled) }
+        _onlineLyrics.value = enabled
+    }
+
+    private val _onlineArtwork = MutableStateFlow(prefs.getBoolean(KEY_ONLINE_ARTWORK, true))
+
+    /** 歌曲没有内嵌封面时，是否从网上下载封面 */
+    val onlineArtwork: StateFlow<Boolean> = _onlineArtwork.asStateFlow()
+
+    fun setOnlineArtwork(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_ONLINE_ARTWORK, enabled) }
+        _onlineArtwork.value = enabled
+    }
+
+    private val _lyricsServer = MutableStateFlow(LyricsServer.fromName(prefs.getString(KEY_LYRICS_SERVER, null)))
+
+    /** 在线歌词用哪个服务器 */
+    val lyricsServer: StateFlow<LyricsServer> = _lyricsServer.asStateFlow()
+
+    fun setLyricsServer(server: LyricsServer) {
+        prefs.edit { putString(KEY_LYRICS_SERVER, server.name) }
+        _lyricsServer.value = server
+    }
+
+    private val _showLyricOffsetControls = MutableStateFlow(prefs.getBoolean(KEY_SHOW_OFFSET_CONTROLS, false))
+
+    /** 歌词页底部是否显示"歌词提前/推后"按钮（默认隐藏，歌词不同步时再打开） */
+    val showLyricOffsetControls: StateFlow<Boolean> = _showLyricOffsetControls.asStateFlow()
+
+    fun setShowLyricOffsetControls(show: Boolean) {
+        prefs.edit { putBoolean(KEY_SHOW_OFFSET_CONTROLS, show) }
+        _showLyricOffsetControls.value = show
+    }
+
+    /** 每首歌的歌词对齐（平移 + 速度校正） */
+    fun lyricSync(trackId: Long): LyricSync = LyricSync(
+        offsetMs = prefs.getLong(KEY_LYRIC_OFFSET_PREFIX + trackId, 0L),
+        scale = prefs.getFloat(KEY_LYRIC_SCALE_PREFIX + trackId, 1f),
+    )
+
+    fun setLyricSync(trackId: Long, sync: LyricSync) {
+        prefs.edit {
+            if (sync.offsetMs == 0L) remove(KEY_LYRIC_OFFSET_PREFIX + trackId)
+            else putLong(KEY_LYRIC_OFFSET_PREFIX + trackId, sync.offsetMs)
+            if (sync.scale == 1f) remove(KEY_LYRIC_SCALE_PREFIX + trackId)
+            else putFloat(KEY_LYRIC_SCALE_PREFIX + trackId, sync.scale)
+        }
+    }
+
+    /** 上一次"点一句对齐"记下的点，用于两点对齐（速度校正） */
+    fun lyricAnchor(trackId: Long): AlignPoint? {
+        val raw = prefs.getString(KEY_LYRIC_ANCHOR_PREFIX + trackId, null) ?: return null
+        val parts = raw.split(',')
+        val t = parts.getOrNull(0)?.toLongOrNull() ?: return null
+        val p = parts.getOrNull(1)?.toLongOrNull() ?: return null
+        return AlignPoint(t, p)
+    }
+
+    fun setLyricAnchor(trackId: Long, point: AlignPoint?) {
+        prefs.edit {
+            if (point == null) remove(KEY_LYRIC_ANCHOR_PREFIX + trackId)
+            else putString(KEY_LYRIC_ANCHOR_PREFIX + trackId, "${point.lyricTimeMs},${point.positionMs}")
+        }
+    }
+
+    private val _loudnessNormalize = MutableStateFlow(prefs.getBoolean(KEY_LOUDNESS, true))
+
+    /** 音量均衡（响度归一）：让每首歌听起来差不多响 */
+    val loudnessNormalize: StateFlow<Boolean> = _loudnessNormalize.asStateFlow()
+
+    fun setLoudnessNormalize(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_LOUDNESS, enabled) }
+        _loudnessNormalize.value = enabled
+    }
+
+    // ---------------- 播放来源 ----------------
+
+    private val _queueSource = MutableStateFlow(
+        prefs.getString(KEY_QUEUE_SOURCE_LABEL, null)?.let {
+            QueueSource(it, prefs.getLong(KEY_QUEUE_SOURCE_PLAYLIST, QueueSource.NO_PLAYLIST))
+        },
+    )
+
+    /** 当前播放列表来自哪里（null = 未知，如上次版本留下的播放） */
+    val queueSource: StateFlow<QueueSource?> = _queueSource.asStateFlow()
+
+    fun setQueueSource(source: QueueSource?) {
+        prefs.edit {
+            if (source == null) {
+                remove(KEY_QUEUE_SOURCE_LABEL)
+                remove(KEY_QUEUE_SOURCE_PLAYLIST)
+            } else {
+                putString(KEY_QUEUE_SOURCE_LABEL, source.label)
+                putLong(KEY_QUEUE_SOURCE_PLAYLIST, source.playlistId)
+            }
+        }
+        _queueSource.value = source
+    }
+
+    // ---------------- 歌单指定的均衡器 ----------------
+
+    fun playlistEq(playlistId: Long): PlaylistEq = PlaylistEq.decode(prefs.getString(KEY_PLAYLIST_EQ_PREFIX + playlistId, null))
+
+    fun setPlaylistEq(playlistId: Long, eq: PlaylistEq) {
+        prefs.edit {
+            val raw = eq.encode()
+            if (raw == null) remove(KEY_PLAYLIST_EQ_PREFIX + playlistId) else putString(KEY_PLAYLIST_EQ_PREFIX + playlistId, raw)
+        }
+    }
+
+    // ---------------- 单曲指定的均衡器（优先级最高） ----------------
+
+    fun trackEq(trackId: Long): PlaylistEq = PlaylistEq.decode(prefs.getString(KEY_TRACK_EQ_PREFIX + trackId, null))
+
+    fun setTrackEq(trackId: Long, eq: PlaylistEq) {
+        prefs.edit {
+            val raw = eq.encode()
+            if (raw == null) remove(KEY_TRACK_EQ_PREFIX + trackId) else putString(KEY_TRACK_EQ_PREFIX + trackId, raw)
+        }
+    }
+
+    // ---------------- 均衡器 ----------------
+
+    var eqEnabled: Boolean
+        get() = prefs.getBoolean(KEY_EQ_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(KEY_EQ_ENABLED, value) }
+
+    /** 预设序号；-1 表示自定义 */
+    var eqPreset: Int
+        get() = prefs.getInt(KEY_EQ_PRESET, -1)
+        set(value) = prefs.edit { putInt(KEY_EQ_PRESET, value) }
+
+    /** 自定义各频段增益（毫分贝），逗号分隔 */
+    var eqBandLevels: List<Int>
+        get() = prefs.getString(KEY_EQ_BANDS, null)
+            ?.split(',')
+            ?.mapNotNull { it.trim().toIntOrNull() }
+            ?: emptyList()
+        set(value) = prefs.edit { putString(KEY_EQ_BANDS, value.joinToString(",")) }
+
+    /** 低音增强强度 0–1000 */
+    var bassStrength: Int
+        get() = prefs.getInt(KEY_BASS_STRENGTH, 0)
+        set(value) = prefs.edit { putInt(KEY_BASS_STRENGTH, value) }
+
+    companion object {
+        const val NONE = -1L
+
+        const val THEME_SYSTEM = 0
+        const val THEME_LIGHT = 1
+        const val THEME_DARK = 2
+
+        /** 当前扫描规则版本：0.0.1 = 1，0.0.2（乱码修复、文件名解析）= 2 */
+        const val SCAN_RULES_VERSION = 2
+
+        private const val KEY_LAST_TRACK_ID = "last_track_id"
+        private const val KEY_LAST_POSITION_MS = "last_position_ms"
+        private const val KEY_PLAY_MODE = "play_mode"
+        private const val KEY_LAST_QUEUE = "last_queue"
+        private const val KEY_HEADSET_AUTOPLAY = "headset_autoplay"
+        private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
+        private const val KEY_SCAN_RULES_VERSION = "scan_rules_version"
+        private const val KEY_SORT_ORDER = "sort_order"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_BG_HINT_DISMISSED = "bg_hint_dismissed"
+        private const val KEY_LYRICS_TREE = "lyrics_tree_uri"
+        private const val KEY_AUTO_SHOW_LYRICS = "auto_show_lyrics"
+        private const val KEY_SHOW_OFFSET_CONTROLS = "show_lyric_offset_controls"
+        private const val KEY_ONLINE_LYRICS = "online_lyrics"
+        private const val KEY_LYRICS_SERVER = "lyrics_server"
+        private const val KEY_ONLINE_ARTWORK = "online_artwork"
+        private const val KEY_LOUDNESS = "loudness_normalize"
+        private const val KEY_QUEUE_SOURCE_LABEL = "queue_source_label"
+        private const val KEY_QUEUE_SOURCE_PLAYLIST = "queue_source_playlist"
+        private const val KEY_TRACK_EQ_PREFIX = "track_eq_"
+        private const val KEY_PLAYLIST_EQ_PREFIX = "playlist_eq_"
+        private const val KEY_LYRIC_OFFSET_PREFIX = "lyric_offset_"
+        private const val KEY_LYRIC_SCALE_PREFIX = "lyric_scale_"
+        private const val KEY_LYRIC_ANCHOR_PREFIX = "lyric_anchor_"
+        private const val KEY_EQ_ENABLED = "eq_enabled"
+        private const val KEY_EQ_PRESET = "eq_preset"
+        private const val KEY_EQ_BANDS = "eq_bands"
+        private const val KEY_BASS_STRENGTH = "bass_strength"
+    }
+}

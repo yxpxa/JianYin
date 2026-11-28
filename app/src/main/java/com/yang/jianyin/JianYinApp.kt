@@ -1,0 +1,120 @@
+package com.yang.jianyin
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import com.yang.jianyin.ai.AiPodcast
+import com.yang.jianyin.ai.AiService
+import com.yang.jianyin.ai.AiSettings
+import com.yang.jianyin.ai.DeepSeekClient
+import com.yang.jianyin.ai.DeepSeekTtsClient
+import com.yang.jianyin.ai.PodcastSettings
+import com.yang.jianyin.ai.VolcAudioGenClient
+import com.yang.jianyin.ai.VolcPodcastClient
+import com.yang.jianyin.ai.VolcTtsClient
+import com.yang.jianyin.data.AiDao
+import com.yang.jianyin.data.AppSettings
+import com.yang.jianyin.data.CollectionDao
+import com.yang.jianyin.data.DuplicateDao
+import com.yang.jianyin.data.MusicDatabase
+import com.yang.jianyin.data.TrackDao
+import com.yang.jianyin.data.TrackOverrideDao
+import com.yang.jianyin.library.LibraryRepository
+import com.yang.jianyin.library.MediaStoreScanner
+import com.yang.jianyin.library.OnlineArtwork
+import com.yang.jianyin.playback.LoudnessNormalizer
+import com.yang.jianyin.playback.NotificationArtwork
+import com.yang.jianyin.lyrics.LyricsRepository
+import com.yang.jianyin.ui.components.ArtworkLoader
+import com.yang.jianyin.playback.AudioEffects
+import com.yang.jianyin.playback.PlayerConnection
+import com.yang.jianyin.playback.SleepTimer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class JianYinApp : Application() {
+
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+}
+
+/**
+ * 全局对象都在这里创建（手动依赖注入，项目规模不需要 Hilt 之类的框架）。
+ * 整个 App 进程内只有一份，界面和后台播放服务共用。
+ */
+class AppContainer(context: Context) {
+    val appContext: Context = context.applicationContext
+
+    /** 跟随 App 进程存活的协程作用域（主线程），睡眠定时器、后台写库用 */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val settings = AppSettings(appContext)
+    private val database = MusicDatabase(appContext)
+
+    val library = LibraryRepository(
+        scanner = MediaStoreScanner(appContext),
+        trackDao = TrackDao(database),
+        collectionDao = CollectionDao(database),
+        duplicateDao = DuplicateDao(database),
+        overrideDao = TrackOverrideDao(database),
+        appScope = appScope,
+    ).also { lib ->
+        // 排除的文件夹：设置变化时立即重新计算歌曲库
+        appScope.launch { settings.excludedFolders.collect { lib.setExcludedFolders(it) } }
+    }
+    val player = PlayerConnection(appContext)
+
+    /** 播放服务里的播放器（同一进程；服务没运行时为 null）。随机模式"下一首播放"要直接改随机顺序 */
+    var servicePlayer: androidx.media3.exoplayer.ExoPlayer? = null
+    val sleepTimer = SleepTimer(player, appScope)
+    val audioEffects = AudioEffects(settings)
+    val lyrics = LyricsRepository(appContext, settings)
+
+    /** 音量均衡（响度归一），由播放服务绑定到播放器 */
+    val loudness = LoudnessNormalizer(appContext, settings, appScope)
+
+    /** 在线封面（歌曲没有内嵌封面时，播放页自动下载） */
+    val onlineArtwork = OnlineArtwork(appContext).also { online ->
+        ArtworkLoader.online = online
+        ArtworkLoader.tracksProvider = { library.allTracks.value }
+        ArtworkLoader.downloadEnabled = { settings.onlineArtwork.value }
+        // 通知栏、锁屏：手动更换的或在线下载的封面
+        NotificationArtwork.provider = { track ->
+            (online.customFile(track) ?: online.cachedFile(track))?.let { f ->
+                // 带上修改时间：换了封面地址也跟着变，通知栏不会继续用旧图的缓存
+                Uri.fromFile(f).buildUpon().appendQueryParameter("v", f.lastModified().toString()).build()
+            }
+        }
+        // 封面变了：更新播放列表里这首歌，通知栏和锁屏的封面随之更新（不中断播放）
+        ArtworkLoader.onCoverChanged = { id ->
+            appScope.launch(Dispatchers.Main) {
+                library.allTracks.value.firstOrNull { it.id == id }?.let { player.updateTrack(it) }
+            }
+        }
+    }
+
+    /** AI（DeepSeek）：默认关闭，在设置里开启并填写 Key 后才会联网 */
+    val aiSettings = AiSettings(appContext)
+    val deepSeek = DeepSeekClient(aiSettings)
+    val ai = AiService(deepSeek, AiDao(database), appScope)
+
+    /** AI 播客：DeepSeek 写剧本 + 火山引擎语音播客合成，默认关闭 */
+    val aiPodcast = AiPodcast(
+        context = appContext,
+        settings = PodcastSettings(appContext),
+        aiSettings = aiSettings,
+        deepSeek = deepSeek,
+        volc = VolcPodcastClient(),
+        audioGen = VolcAudioGenClient(),
+        tts = VolcTtsClient(),
+        deepSeekTts = DeepSeekTtsClient(aiSettings),
+        scope = appScope,
+    )
+}

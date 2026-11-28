@@ -1,0 +1,18 @@
+# Gradle / Android Studio
+.gradle/
+build/
+/app/build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.cxx/
+
+# 签名证书和密码，绝对不要上传
+keystore.properties
+*.jks
+*.keystore
+
+# 导出的 APK
+/release/

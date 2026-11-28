@@ -1,0 +1,722 @@
+package com.yang.jianyin.ui.library
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import com.yang.jianyin.library.MusicFolder
+import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yang.jianyin.BuildConfig
+import com.yang.jianyin.R
+import com.yang.jianyin.data.PlaylistSummary
+import com.yang.jianyin.data.SortOrder
+import com.yang.jianyin.library.ScanState
+import com.yang.jianyin.ui.MainViewModel
+import com.yang.jianyin.ui.components.AlbumArt
+import com.yang.jianyin.ui.components.CenterMessage
+import com.yang.jianyin.ui.components.ConfirmDialog
+import com.yang.jianyin.ui.components.EmptyState
+import com.yang.jianyin.ui.components.TextInputDialog
+import com.yang.jianyin.ui.components.TrackList
+import com.yang.jianyin.ui.components.playAllHeader
+import com.yang.jianyin.data.QueueSource
+import com.yang.jianyin.ui.components.PlaylistEqDialog
+
+private val TABS = listOf("歌曲", "我喜欢", "歌单", "文件夹", "最近")
+
+/** 首页：歌曲 / 我喜欢 / 歌单 / 最近播放 四个标签 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    vm: MainViewModel,
+    snackbar: SnackbarHostState,
+    bottomBar: @Composable () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenPlaylist: (Long) -> Unit,
+    onOpenAiPlaylist: () -> Unit,
+) {
+    val context = LocalContext.current
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    val scanState by vm.scanState.collectAsStateWithLifecycle()
+    val sortOrder by vm.sortOrder.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+
+    // ---- 权限 ----
+    var hasPermission by remember { mutableStateOf(Permissions.hasAudio(context)) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        hasPermission = Permissions.hasAudio(context)
+    }
+    LaunchedEffect(Unit) {
+        val missing = Permissions.missing(context)
+        if (missing.isNotEmpty()) permissionLauncher.launch(missing)
+    }
+    // 从系统设置页手动开启权限后回到 App，重新检查一次
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasPermission = Permissions.hasAudio(context)
+    }
+    LaunchedEffect(hasPermission) {
+        if (hasPermission) vm.onPermissionGranted()
+    }
+
+    // ---- 扫描结果提示 ----
+    LaunchedEffect(scanState) {
+        when (val s = scanState) {
+            is ScanState.Done -> {
+                val r = s.result
+                // 重复歌曲的提示合并在同一条里（分开发会被后一条顶掉）
+                val dup = vm.duplicates.value
+                val dupText = buildList {
+                    if (dup.exactCopyCount > 0) add("${dup.exactCopyCount} 首完全相同的已自动去重")
+                    if (dup.unresolvedCount > 0) add("${dup.unresolvedCount} 组同名歌曲待选择（设置 › 重复歌曲）")
+                }.joinToString("；")
+                vm.toast(
+                    "扫描完成：共 ${r.total} 首（新增 ${r.added}，移除 ${r.removed}，过滤 ${r.filtered} 个非歌曲音频）" +
+                        if (dupText.isEmpty()) "" else "。$dupText",
+                )
+                vm.consumeScanState()
+            }
+            is ScanState.Failed -> {
+                vm.toast("扫描失败：${s.message}")
+                vm.consumeScanState()
+            }
+            else -> Unit
+        }
+    }
+    val scanning = scanState is ScanState.Scanning
+
+    Scaffold(
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("简音")
+                            Text(
+                                text = "${tracks.size} 首 · v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = onOpenSearch, enabled = hasPermission) {
+                            Icon(painterResource(R.drawable.ic_search), contentDescription = "搜索")
+                        }
+                        if (tab == 0) {
+                            SortMenu(current = sortOrder, onSelect = vm::setSortOrder)
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(painterResource(R.drawable.ic_settings), contentDescription = "设置")
+                        }
+                    },
+                )
+                PrimaryTabRow(selectedTabIndex = tab) {
+                    TABS.forEachIndexed { index, label ->
+                        Tab(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            text = { Text(label) },
+                        )
+                    }
+                }
+                if (scanning) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+        },
+        bottomBar = bottomBar,
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        if (!hasPermission) {
+            PermissionPrompt(
+                padding = padding,
+                onRequest = { permissionLauncher.launch(Permissions.missing(context)) },
+                onOpenSettings = { Permissions.openAppSettings(context) },
+            )
+        } else {
+            when (tab) {
+                0 -> SongsTab(vm, padding, scanning, onOpenSettings)
+                1 -> FavoritesTab(vm, padding)
+                2 -> PlaylistsTab(vm, padding, onOpenPlaylist, onOpenAiPlaylist)
+                3 -> FoldersTab(vm, padding)
+                else -> RecentTab(vm, padding)
+            }
+        }
+    }
+}
+
+// ======================= 歌曲 =======================
+
+@Composable
+private fun SongsTab(
+    vm: MainViewModel,
+    padding: PaddingValues,
+    scanning: Boolean,
+    onOpenSettings: () -> Unit,
+) {
+    val tracks by vm.sortedTracks.collectAsStateWithLifecycle()
+    val showHint by vm.showBackgroundHint.collectAsStateWithLifecycle()
+
+    when {
+        tracks.isEmpty() && scanning -> CenterMessage(padding) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
+            Text("正在扫描手机里的音乐…")
+        }
+
+        tracks.isEmpty() -> EmptyState(
+            padding = padding,
+            title = "没有找到歌曲",
+            message = "请确认 mp3 等音乐文件在手机存储里（如 Music、Download 文件夹），然后重新扫描。",
+        ) {
+            Button(onClick = vm::rescan) { Text("重新扫描") }
+        }
+
+        else -> TrackList(
+            tracks = tracks,
+            vm = vm,
+            contentPadding = padding,
+            source = QueueSource.ALL,
+            header = {
+                if (showHint) {
+                    item(key = "bg_hint") {
+                        BackgroundHintCard(
+                            onOpen = onOpenSettings,
+                            onDismiss = vm::dismissBackgroundHint,
+                        )
+                    }
+                }
+                playAllHeader(tracks.size, onShuffle = { vm.shuffleAll(tracks, QueueSource.ALL) }) {
+                    vm.playAll(tracks, QueueSource.ALL)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SortMenu(current: SortOrder, onSelect: (SortOrder) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(painterResource(R.drawable.ic_sort), contentDescription = "排序")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            SortOrder.entries.forEach { order ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = (if (order == current) "✓ " else "    ") + order.label,
+                            color = if (order == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    onClick = {
+                        open = false
+                        onSelect(order)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 华为/荣耀手机首次使用时的后台设置提示 */
+@Composable
+private fun BackgroundHintCard(onOpen: () -> Unit, onDismiss: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("建议设置后台播放权限", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text("防止锁屏后音乐被系统停止", style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("不再提示") }
+                TextButton(onClick = onOpen) { Text("去设置") }
+            }
+        }
+    }
+}
+
+// ======================= 我喜欢 =======================
+
+@Composable
+private fun FavoritesTab(vm: MainViewModel, padding: PaddingValues) {
+    val tracks by vm.favoriteTracks.collectAsStateWithLifecycle()
+    if (tracks.isEmpty()) {
+        EmptyState(
+            padding = padding,
+            title = "还没有喜欢的歌",
+            message = "在歌曲右侧的 ⋮ 菜单，或者播放页的 ♡ 按钮收藏歌曲。",
+        )
+    } else {
+        TrackList(
+            tracks = tracks,
+            vm = vm,
+            contentPadding = padding,
+            source = QueueSource.FAVORITES,
+            header = {
+                playAllHeader(tracks.size, onShuffle = { vm.shuffleAll(tracks, QueueSource.FAVORITES) }) {
+                    vm.playAll(tracks, QueueSource.FAVORITES)
+                }
+            },
+        )
+    }
+}
+
+// ======================= 歌单 =======================
+
+@Composable
+private fun PlaylistsTab(
+    vm: MainViewModel,
+    padding: PaddingValues,
+    onOpenPlaylist: (Long) -> Unit,
+    onOpenAiPlaylist: () -> Unit,
+) {
+    val playlists by vm.playlists.collectAsStateWithLifecycle()
+    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    var creating by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<PlaylistSummary?>(null) }
+    var eqFor by remember { mutableStateOf<PlaylistSummary?>(null) }
+    var deleting by remember { mutableStateOf<PlaylistSummary?>(null) }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+        item(key = "new_playlist") {
+            // 新建歌单 | 自动歌单（AI）并排放一行
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlaylistActionButton(
+                    icon = R.drawable.ic_add,
+                    label = "新建歌单",
+                    onClick = { creating = true },
+                    modifier = Modifier.weight(1f),
+                )
+                if (aiConfig.enabled) {
+                    PlaylistActionButton(
+                        icon = R.drawable.ic_ai,
+                        label = "自动歌单",
+                        onClick = onOpenAiPlaylist,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        items(playlists, key = { it.id }) { p ->
+            PlaylistRow(
+                playlist = p,
+                onClick = { onOpenPlaylist(p.id) },
+                onRename = { renaming = p },
+                onToggleHidden = { vm.setPlaylistHidden(p.id, !p.hiddenInLibrary) },
+                onEq = { eqFor = p },
+                onDelete = { deleting = p },
+            )
+        }
+        if (playlists.isEmpty()) {
+            item(key = "empty_hint") {
+                Text(
+                    "还没有歌单。新建一个，然后在歌曲的 ⋮ 菜单里选择\"添加到歌单\"。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                )
+            }
+        }
+    }
+
+    if (creating) {
+        TextInputDialog(
+            title = "新建歌单",
+            initial = "",
+            confirmLabel = "创建",
+            onConfirm = { name ->
+                vm.createPlaylist(name)
+                creating = false
+            },
+            onDismiss = { creating = false },
+        )
+    }
+    eqFor?.let { p ->
+        PlaylistEqDialog(playlistId = p.id, playlistName = p.name, vm = vm, onDismiss = { eqFor = null })
+    }
+    renaming?.let { p ->
+        TextInputDialog(
+            title = "重命名歌单",
+            initial = p.name,
+            confirmLabel = "保存",
+            onConfirm = { name ->
+                vm.renamePlaylist(p.id, name)
+                renaming = null
+            },
+            onDismiss = { renaming = null },
+        )
+    }
+    deleting?.let { p ->
+        ConfirmDialog(
+            title = "删除歌单",
+            message = "确定删除歌单「${p.name}」吗？只删除歌单，不会删除手机里的歌曲文件。",
+            confirmLabel = "删除",
+            onConfirm = {
+                vm.deletePlaylist(p.id)
+                deleting = null
+            },
+            onDismiss = { deleting = null },
+        )
+    }
+}
+
+@Composable
+private fun PlaylistRow(
+    playlist: PlaylistSummary,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onToggleHidden: () -> Unit,
+    onEq: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AlbumArt(trackId = playlist.coverTrackId, size = 48.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(playlist.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${playlist.trackCount} 首" + if (playlist.hiddenInLibrary) " · 不在歌曲库显示" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(
+                    painterResource(R.drawable.ic_more_vert),
+                    contentDescription = "更多",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("重命名") }, onClick = { menuOpen = false; onRename() })
+                DropdownMenuItem(text = { Text("均衡器") }, onClick = { menuOpen = false; onEq() })
+                DropdownMenuItem(
+                    text = { Text(if (playlist.hiddenInLibrary) "在歌曲库中显示" else "在歌曲库中隐藏") },
+                    onClick = { menuOpen = false; onToggleHidden() },
+                )
+                DropdownMenuItem(text = { Text("删除") }, onClick = { menuOpen = false; onDelete() })
+            }
+        }
+    }
+}
+
+// ======================= 文件夹 =======================
+
+@Composable
+private fun FoldersTab(vm: MainViewModel, padding: PaddingValues) {
+    val folders by vm.folders.collectAsStateWithLifecycle()
+    var openPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val open = openPath?.let { p -> folders.firstOrNull { it.path == p } }
+
+    if (open != null) {
+        BackHandler { openPath = null }
+        val tracks = remember(open, folders) { vm.folderTracks(open.path) }
+        val source = QueueSource("文件夹 · ${open.name}")
+        TrackList(
+            tracks = tracks,
+            vm = vm,
+            contentPadding = padding,
+            source = source,
+            header = {
+                item(key = "folder_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 16.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { openPath = null }) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回文件夹列表")
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(open.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                open.parentLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                playAllHeader(tracks.size, onShuffle = { vm.shuffleAll(tracks, source) }) {
+                    vm.playAll(tracks, source)
+                }
+            },
+        )
+        return
+    }
+
+    if (folders.isEmpty()) {
+        EmptyState(
+            padding = padding,
+            title = "没有找到文件夹",
+            message = "扫描到歌曲后，这里按文件夹列出。",
+        )
+        return
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = padding) {
+        items(folders, key = { it.path }) { folder ->
+            FolderRow(
+                folder = folder,
+                onClick = { openPath = folder.path },
+                onToggleExcluded = { vm.setFolderExcluded(folder, !folder.excluded) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderRow(folder: MusicFolder, onClick: () -> Unit, onToggleExcluded: () -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_folder),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                folder.name,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (folder.excluded) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                "${folder.trackCount} 首" + (if (folder.excluded) " · 已排除" else "") + " · ${folder.parentLabel}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(
+                    painterResource(R.drawable.ic_more_vert),
+                    contentDescription = "更多",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            when {
+                                !folder.excluded -> "排除这个文件夹"
+                                folder.excludedSelf -> "取消排除"
+                                else -> "上级文件夹已排除"
+                            },
+                        )
+                    },
+                    onClick = { menuOpen = false; onToggleExcluded() },
+                    enabled = !folder.excluded || folder.excludedSelf,
+                )
+            }
+        }
+    }
+}
+
+// ======================= 最近播放 =======================
+
+@Composable
+private fun RecentTab(vm: MainViewModel, padding: PaddingValues) {
+    val tracks by vm.recentTracks.collectAsStateWithLifecycle()
+    var confirmClear by remember { mutableStateOf(false) }
+
+    if (tracks.isEmpty()) {
+        EmptyState(
+            padding = padding,
+            title = "还没有播放记录",
+            message = "播放过的歌会按时间顺序出现在这里（最多保留 200 首）。",
+        )
+    } else {
+        TrackList(
+            tracks = tracks,
+            vm = vm,
+            contentPadding = padding,
+            source = QueueSource.RECENT,
+            header = {
+                item(key = "recent_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "最近播放 ${tracks.size} 首",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { confirmClear = true }) { Text("清空") }
+                    }
+                }
+            },
+        )
+    }
+
+    if (confirmClear) {
+        ConfirmDialog(
+            title = "清空最近播放",
+            message = "清空后无法恢复，歌曲文件不受影响。",
+            confirmLabel = "清空",
+            onConfirm = {
+                vm.clearHistory()
+                confirmClear = false
+            },
+            onDismiss = { confirmClear = false },
+        )
+    }
+}
+
+// ======================= 权限 =======================
+
+@Composable
+private fun PermissionPrompt(
+    padding: PaddingValues,
+    onRequest: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    CenterMessage(padding) {
+        Text("需要\"音乐和音频\"权限", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "简音只读取手机里的音乐文件用于播放，不联网、不上传任何数据。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onRequest) { Text("授予权限") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onOpenSettings) { Text("去系统设置开启") }
+    }
+}
+
+/** 歌单页顶部的按钮（新建歌单 / 自动歌单） */
+@Composable
+private fun PlaylistActionButton(
+    icon: Int,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(icon),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = MaterialTheme.colorScheme.primary)
+    }
+}

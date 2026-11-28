@@ -1,0 +1,1157 @@
+package com.yang.jianyin.ui.settings
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.material3.OutlinedTextField
+import com.yang.jianyin.ai.DeepSeekClient
+import kotlinx.coroutines.launch
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yang.jianyin.BuildConfig
+import com.yang.jianyin.R
+import com.yang.jianyin.ai.AiSettings
+import com.yang.jianyin.ai.PODCAST_NAME
+import com.yang.jianyin.ai.PodcastFrequency
+import com.yang.jianyin.ai.PodcastEngine
+import com.yang.jianyin.ai.PodcastFlavor
+import com.yang.jianyin.library.shortPath
+import com.yang.jianyin.ai.PodcastConfig
+import com.yang.jianyin.ai.PodcastHosts
+import com.yang.jianyin.ai.PodcastStyle
+import com.yang.jianyin.data.AppSettings
+import com.yang.jianyin.lyrics.LyricsServer
+import com.yang.jianyin.ui.MainViewModel
+import com.yang.jianyin.ui.components.ConfirmDialog
+import com.yang.jianyin.ui.components.InfoDialog
+import com.yang.jianyin.ui.components.SleepTimerDialog
+import com.yang.jianyin.ui.components.TextInputDialog
+import com.yang.jianyin.ui.components.sleepTimerLabel
+
+/** 说明弹窗的内容（页面上只放 ⓘ 按钮，点开才看到） */
+private enum class SettingsInfo(val title: String, val message: String) {
+    PLAYBACK(
+        "播放说明",
+        "• 音量均衡：有的歌录得响、有的录得轻，打开后自动调整，让每首歌听起来差不多响。" +
+            "第一首新歌开始播放后约 1 秒内完成测量并平滑调整，测量结果会保存，以后直接使用；" +
+            "太响的歌降低音量，太轻的歌适当提升（最多 +6 dB，带限幅不易破音）\n\n" +
+            "• 文件里带 ReplayGain 音量标签的歌直接按标签调整，不用测量\n\n" +
+            "• 插耳机自动播放：插上有线耳机、连上蓝牙耳机时接着播（简音要在后台运行着）；拔掉耳机自动暂停\n\n" +
+            "• 均衡器与音效：调整各频段和低音",
+    ),
+    LYRICS(
+        "歌词说明",
+        "查找顺序：歌曲旁的同名 .lrc → 歌词文件夹 → 已下载/已选择的歌词 → 歌曲文件自带的歌词 → 在线搜索\n\n" +
+            "• 歌词对不上：唱到某一句时长按它，选\"从这句对齐\"；前面准后面偏，再到后面长按另一句选\"两点对齐\"\n\n" +
+            "• 歌词不对或没搜到：点播放页顶部的换歌词按钮，可改歌名歌手，自己挑时长接近的\n\n" +
+            "• 本地歌词要和歌曲同名，如「晴天.mp3」对应「晴天.lrc」，也可以命名为「歌手 - 歌名.lrc」\n\n" +
+            "• 歌词文件夹：选择存放歌曲或歌词的文件夹，子文件夹一起查找；支持 UTF-8、GBK\n\n" +
+            "• 在线搜索：可在\"歌词服务器\"里选择；\"自动\"表示中文歌先查千古八方歌词库，英文歌先查 LRCLIB，找不到再查另一个；按歌名、歌手、时长核对，对不上的不用\n\n" +
+            "• 下载的歌词保存在手机上，下次不再联网；在线没找到的歌，7 天内不重复搜索\n\n" +
+            "• 千古八方每天 1:00–5:00 停止服务，这段时间可能搜不到\n\n" +
+            "• 歌词不对：播放页 ⋮ 菜单 → 删除网络歌词，或点顶部换歌词按钮；有错别字：⋮ → 修改歌词\n\n" +
+            "• 歌词文件夹：可以选一个放 .lrc 的文件夹（含子文件夹），按文件名或\"歌手 - 歌名\"匹配；想换文件夹再点一次重新选择",
+    ),
+    BACKGROUND(
+        "华为后台播放设置",
+        "华为手机会自动清理后台应用，可能导致锁屏一段时间后音乐停止。建议：\n\n" +
+            "1. 点\"电池优化\"，在弹窗里选\"允许\"\n\n" +
+            "2. 点\"启动管理\"，找到简音，关闭\"自动管理\"，在弹窗里打开\"允许自启动\"\"允许关联启动\"\"允许后台活动\"\n\n" +
+            "3. 打开最近任务，按住简音的卡片往下拉，加上锁\n\n" +
+            "4. 尽量不要开启\"省电模式\"",
+    ),
+    AI(
+        "AI 文字说明",
+        "• 用 DeepSeek 处理文字：播放时自动给当前歌曲打标签、歌单页\"自动歌单\"、歌曲菜单\"AI 介绍\"、$PODCAST_NAME 的剧本\n\n" +
+            "• 获取 Key：登录 platform.deepseek.com → API Keys → 创建\n\n" +
+            "• 点\"模型\"：可选模型（从 DeepSeek 自动获取列表）、启用深度思考、改接口地址、查询余额——能查到余额说明 Key 和网络都没问题\n\n" +
+            "• 默认模型 deepseek-flash、不开深度思考：速度快、费用低\n\n" +
+            "• 只发送歌名、歌手、专辑和已有标签，不上传任何音乐文件；Key 用系统密钥库加密保存在手机里\n\n" +
+            "• 费用由 DeepSeek 从你的账户扣除；关闭\"启用 AI 文字\"后简音完全不联网（$PODCAST_NAME 也会停用）",
+    ),
+    PODCAST(
+        "$PODCAST_NAME 说明",
+        "• 功能：切到新歌时，AI 主播先聊聊这首歌（创作背景、风格渊源、歌词意象），快说完时音乐从头小声进来、和主播搭接，说完音乐恢复正常音量\n\n" +
+            "• 节目风格：电台闲聊、乐评深度、故事会、诗意赏析、轻松段子、怀旧时光、冷知识，默认\"随机\"（每首换一种）；每种都可以点\"改\"修改名称和提示词，改坏了能恢复默认\n\n" +
+            "• 节目形式：默认按歌曲自动决定——有故事的歌两人对谈（30–60 秒），意境型的歌一人讲述（20–40 秒），纯音乐、儿歌或不了解的歌不插播；也可以固定为双人或单人\n\n" +
+            "• 需要上面的 AI 文字（DeepSeek）写剧本；声音用火山引擎豆包语音（效果更好）或 DeepSeek 语音\n\n" +
+            "• 语音服务（点\"语音服务\"选择，弹窗里可以测试连接）：\n" +
+            "  - 音频生成 1.0：用文字描述主播的声音和每句语气，整段一次生成\n" +
+            "  - 语音合成 2.0 / 3.0：预设音色逐句合成，语气作为指令\n" +
+            "  - 语音播客：专为双人播客设计的预设音色\n" +
+            "  - DeepSeek 语音：用写剧本的 DeepSeek Key，不需要火山引擎；只有一女一男，不能调语气\n" +
+            "  火山引擎的服务要在火山引擎控制台 → 豆包语音 → 开通管理里开通；没开通、Key 不对或没填 Key 时，自动改用 DeepSeek 语音保底\n\n" +
+            "• 火山引擎 Key：控制台 → API Key 管理，只复制 Key 本身填到这里，名称不用填；Key 加密保存在手机里\n\n" +
+            "• 测试提示 45000030：Key 是对的，但当前选的语音服务还没开通，开通它或换成已开通的那一项\n\n" +
+            "• 为了先播客后音乐，播放一首歌 30 秒后会提前生成下一首的；没准备好时音乐最多停 3 秒等一下，仍没好就直接放音乐，这首不插播\n\n" +
+            "• 网络不好、连续 2 次生成失败会自动关闭 $PODCAST_NAME\n\n" +
+            "• 某首歌不想听：播放页或歌曲 ⋮ 菜单\"不播 AI 播客\"，优先级最高\n\n" +
+            "• 生成过的按歌曲保存（不分语音服务），再听不重复花钱；换了风格想重听，到\"已生成的播客\"删掉那首；\"已生成的播客\"里可以试听、看剧本、单独删除\n\n" +
+            "• 只发送歌名、歌手、专辑和剧本文字，不上传音乐文件；内容由 AI 生成，仅供参考",
+    ),
+}
+
+/** 正在编辑的 AI 文本设置 */
+private enum class AiField { KEY, URL, MODEL, PODCAST_KEY }
+
+/** 设置页 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    vm: MainViewModel,
+    snackbar: SnackbarHostState,
+    bottomBar: @Composable () -> Unit,
+    onBack: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenDuplicates: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenLegal: (LegalDoc) -> Unit,
+    onOpenDownloads: (tab: Int) -> Unit,
+    onOpenPodcastCache: () -> Unit,
+) {
+    val context = LocalContext.current
+    val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val showOffsetControls by vm.showLyricOffsetControls.collectAsStateWithLifecycle()
+    val onlineLyrics by vm.onlineLyrics.collectAsStateWithLifecycle()
+    val lyricsServer by vm.lyricsServer.collectAsStateWithLifecycle()
+    val onlineArtwork by vm.onlineArtwork.collectAsStateWithLifecycle()
+    val loudnessNormalize by vm.loudnessNormalize.collectAsStateWithLifecycle()
+    val headsetAutoplay by vm.headsetAutoplay.collectAsStateWithLifecycle()
+    val excludedFolders by vm.excludedFolders.collectAsStateWithLifecycle()
+    var showExcluded by remember { mutableStateOf(false) }
+    var downloadedArtwork by remember { mutableIntStateOf(0) }
+    var artworkRefresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(artworkRefresh) { downloadedArtwork = vm.downloadedArtworkCount() }
+    var showServerPicker by remember { mutableStateOf(false) }
+    var downloadedLyrics by remember { mutableIntStateOf(0) }
+    var downloadedRefresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(downloadedRefresh) { downloadedLyrics = vm.downloadedLyricsCount() }
+    var editingAi by remember { mutableStateOf<AiField?>(null) }
+    var showModelPicker by remember { mutableStateOf(false) }
+    val podcastConfig by vm.podcastConfig.collectAsStateWithLifecycle()
+    val effects by vm.effectsState.collectAsStateWithLifecycle()
+    var showHostsPicker by remember { mutableStateOf(false) }
+    var showFrequencyPicker by remember { mutableStateOf(false) }
+    var showStylePicker by remember { mutableStateOf(false) }
+    var showEnginePicker by remember { mutableStateOf(false) }
+    var showFlavorPicker by remember { mutableStateOf(false) }
+    var editingFlavor by remember { mutableStateOf<PodcastFlavor?>(null) }
+    var podcastCache by remember { mutableStateOf(Triple(0, 0L, 0)) }
+    LaunchedEffect(podcastConfig.enabled) { podcastCache = vm.podcastCacheInfo() }
+    val themeMode by vm.themeMode.collectAsStateWithLifecycle()
+    val treeUri by vm.lyricsTreeUri.collectAsStateWithLifecycle()
+    val autoShowLyrics by vm.autoShowLyrics.collectAsStateWithLifecycle()
+    val sleepState by vm.sleepTimerState.collectAsStateWithLifecycle()
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    val duplicates by vm.duplicates.collectAsStateWithLifecycle()
+    var showSleepDialog by remember { mutableStateOf(false) }
+    var info by remember { mutableStateOf<SettingsInfo?>(null) }
+
+    // 选择歌词文件夹（系统文件夹选择器），并永久保存读取授权
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            // 换了文件夹：释放旧文件夹的授权（系统对授权数量有上限）
+            val old = treeUri
+            if (old != null && old != uri.toString()) {
+                runCatching {
+                    context.contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            vm.setLyricsFolder(uri.toString())
+            vm.toast("已设置歌词文件夹：${folderLabel(uri.toString())}")
+        }
+    }
+
+    // 电池优化状态：从系统设置页回来时刷新
+    var ignoringBattery by remember { mutableStateOf(BackgroundSettings.isIgnoringBatteryOptimizations(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        ignoringBattery = BackgroundSettings.isIgnoringBatteryOptimizations(context)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("设置") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回")
+                    }
+                },
+            )
+        },
+        bottomBar = bottomBar,
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // ---------------- 外观 ----------------
+            SectionTitle("外观")
+            // 浅色 / 深色：太阳 ↔ 月亮切换（以前选过"跟随系统"的，按系统当前的颜色显示）
+            val systemDark = isSystemInDarkTheme()
+            val isDark = themeMode == AppSettings.THEME_DARK || (themeMode == AppSettings.THEME_SYSTEM && systemDark)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        vm.setThemeMode(if (isDark) AppSettings.THEME_LIGHT else AppSettings.THEME_DARK)
+                    }
+                    .padding(horizontal = 16.dp)
+                    .height(60.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (isDark) "深色模式" else "浅色模式",
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                DayNightToggle(
+                    dark = isDark,
+                    onToggle = { vm.setThemeMode(if (it) AppSettings.THEME_DARK else AppSettings.THEME_LIGHT) },
+                )
+            }
+            SettingSwitch(
+                title = "在线下载封面",
+                checked = onlineArtwork,
+                onCheckedChange = vm::setOnlineArtwork,
+            )
+            SettingItem(
+                title = "已下载的封面",
+                value = "$downloadedArtwork 张",
+                onClick = { onOpenDownloads(0) }, // 打开查看（删除在里面单独操作）
+            )
+
+            // ---------------- 播放 ----------------
+            SectionTitle("播放", onInfo = { info = SettingsInfo.PLAYBACK })
+            SettingSwitch(
+                title = "音量均衡",
+                checked = loudnessNormalize,
+                onCheckedChange = vm::setLoudnessNormalize,
+            )
+            SettingSwitch(
+                title = "插耳机自动播放",
+                checked = headsetAutoplay,
+                onCheckedChange = vm::setHeadsetAutoplay,
+            )
+            SettingItem("均衡器与音效", value = effects.globalLabel.ifEmpty { null }, onClick = onOpenEqualizer)
+            SettingItem("睡眠定时", value = sleepTimerLabel(sleepState) ?: "关闭", onClick = { showSleepDialog = true })
+
+            // ---------------- 歌词 ----------------
+            SectionTitle("歌词", onInfo = { info = SettingsInfo.LYRICS })
+            SettingSwitch(
+                title = "找到歌词时自动显示",
+                checked = autoShowLyrics,
+                onCheckedChange = vm::setAutoShowLyrics,
+            )
+            SettingSwitch(
+                title = "在线搜索歌词",
+                checked = onlineLyrics,
+                onCheckedChange = vm::setOnlineLyrics,
+            )
+            if (onlineLyrics) {
+                SettingItem(
+                    title = "歌词服务器",
+                    value = lyricsServer.label,
+                    onClick = { showServerPicker = true },
+                )
+            }
+            SettingItem(
+                title = "已下载的歌词",
+                value = "$downloadedLyrics 首",
+                onClick = { onOpenDownloads(1) }, // 打开查看、修改（删除在里面单独操作）
+            )
+            SettingSwitch(
+                title = "显示歌词快慢调整按钮",
+                checked = showOffsetControls,
+                onCheckedChange = vm::setShowLyricOffsetControls,
+            )
+            SettingItem(
+                title = "歌词文件夹",
+                value = treeUri?.let { folderLabel(it) } ?: "未设置",
+                onClick = { folderPicker.launch(null) },
+            )
+
+            // ---------------- 音乐库 ----------------
+            SectionTitle("音乐库")
+            SettingItem("重新扫描", value = "${tracks.size} 首", onClick = vm::rescan)
+            SettingItem(
+                title = "重复歌曲",
+                value = when {
+                    duplicates.isEmpty -> "无"
+                    duplicates.unresolvedCount > 0 -> "${duplicates.unresolvedCount} 组待选择"
+                    else -> "${duplicates.exact.size + duplicates.sameTitle.size} 组"
+                },
+                onClick = onOpenDuplicates,
+            )
+            SettingItem(
+                title = "排除的文件夹",
+                value = if (excludedFolders.isEmpty()) "无" else "${excludedFolders.size} 个",
+                onClick = { showExcluded = true },
+            )
+
+            // ---------------- 后台播放 ----------------
+            SectionTitle(
+                "后台播放",
+                onInfo = if (MainViewModel.isHuaweiFamily()) ({ info = SettingsInfo.BACKGROUND }) else null,
+            )
+            SettingItem(
+                title = "电池优化",
+                value = if (ignoringBattery) "已允许 ✓" else "未允许",
+                onClick = { BackgroundSettings.requestIgnoreBatteryOptimizations(context) },
+            )
+            if (MainViewModel.isHuaweiFamily()) {
+                SettingItem(
+                    title = "启动管理",
+                    onClick = { BackgroundSettings.openHuaweiStartupManager(context) },
+                )
+            }
+
+            // ---------------- AI 文字（DeepSeek）----------------
+            SectionTitle("AI 文字", onInfo = { info = SettingsInfo.AI })
+            SettingSwitch(
+                title = "启用 AI 文字（DeepSeek）",
+                checked = aiConfig.enabled,
+                onCheckedChange = { on -> vm.updateAiConfig { it.copy(enabled = on) } },
+            )
+            if (aiConfig.enabled) {
+                SettingItem("API Key", value = aiConfig.maskedKey, onClick = { editingAi = AiField.KEY })
+                SettingItem(
+                    "模型",
+                    value = aiConfig.model + if (aiConfig.thinking) " · 深度思考" else "",
+                    onClick = { showModelPicker = true }, // 弹窗里：模型列表、深度思考、接口地址、查询余额
+                )
+                SettingSwitch(
+                    title = "播放时自动打标签",
+                    checked = aiConfig.autoTag,
+                    onCheckedChange = { on -> vm.updateAiConfig { it.copy(autoTag = on) } },
+                )
+            }
+
+            // ---------------- AI 播客 ----------------
+            SectionTitle(PODCAST_NAME, onInfo = { info = SettingsInfo.PODCAST })
+            SettingSwitch(
+                title = "启用 $PODCAST_NAME",
+                checked = podcastConfig.enabled,
+                onCheckedChange = vm::setPodcastEnabled,
+            )
+            if (podcastConfig.enabled) {
+                if (!aiConfig.ready) {
+                    SettingItem("需要先开启上面的 AI 文字", value = "用来写剧本", onClick = null)
+                }
+                SettingItem("语音服务", value = podcastConfig.engine.label, onClick = { showEnginePicker = true }) // 弹窗里可测试连接
+                if (podcastConfig.engine.isVolc) {
+                    SettingItem(
+                        "火山引擎 API Key",
+                        value = podcastConfig.maskedKey,
+                        onClick = { editingAi = AiField.PODCAST_KEY },
+                    )
+                }
+                SettingItem("主播", value = podcastConfig.hosts.label, onClick = { showHostsPicker = true })
+                SettingItem("节目风格", value = podcastConfig.nameOf(podcastConfig.flavor), onClick = { showFlavorPicker = true })
+                SettingItem("节目形式", value = podcastConfig.style.label, onClick = { showStylePicker = true })
+                SettingItem("播放频率", value = podcastConfig.frequency.label, onClick = { showFrequencyPicker = true })
+            }
+            SettingItem(
+                "已生成的播客",
+                value = if (podcastCache.first == 0) "无" else "${podcastCache.first} 段 · ${formatBytes(podcastCache.second)}",
+                onClick = onOpenPodcastCache, // 进入列表：试听、看剧本、单独删除
+            )
+
+            // ---------------- 关于 ----------------
+            SectionTitle("关于")
+            SettingItem("使用说明", onClick = onOpenHelp)
+            SettingItem("关于简音", value = "v${BuildConfig.VERSION_NAME}", onClick = { onOpenLegal(LegalDoc.ABOUT) })
+            // 三个协议并排放在最后一行，均匀分布
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+            ) {
+                listOf(LegalDoc.TERMS, LegalDoc.PRIVACY, LegalDoc.LICENSES).forEach { doc ->
+                    TextButton(onClick = { onOpenLegal(doc) }, modifier = Modifier.weight(1f)) {
+                        Text(doc.title, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showExcluded) {
+        ExcludedFoldersDialog(
+            folders = excludedFolders,
+            onRestore = vm::restoreExcludedFolder,
+            onDismiss = { showExcluded = false },
+        )
+    }
+    if (showSleepDialog) {
+        SleepTimerDialog(
+            state = sleepState,
+            onStart = vm::startSleepTimer,
+            onStopAfterCurrent = vm::stopAfterCurrentSong,
+            onCancel = vm::cancelSleepTimer,
+            onDismiss = { showSleepDialog = false },
+        )
+    }
+    when (editingAi) {
+        AiField.KEY -> TextInputDialog(
+            title = "DeepSeek API Key",
+            initial = aiConfig.apiKey,
+            confirmLabel = "保存",
+            placeholder = "sk-...",
+            maxLength = 200,
+            allowEmpty = true,
+            onConfirm = { key ->
+                vm.updateAiConfig { it.copy(apiKey = key) }
+                editingAi = null
+            },
+            onDismiss = { editingAi = null },
+        )
+
+        AiField.URL -> TextInputDialog(
+            title = "接口地址",
+            initial = aiConfig.baseUrl,
+            confirmLabel = "保存",
+            placeholder = AiSettings.DEFAULT_BASE_URL,
+            maxLength = 200,
+            allowEmpty = true,
+            onConfirm = { url ->
+                vm.updateAiConfig { it.copy(baseUrl = url.ifBlank { AiSettings.DEFAULT_BASE_URL }) }
+                editingAi = null
+            },
+            onDismiss = { editingAi = null },
+        )
+
+        AiField.PODCAST_KEY -> TextInputDialog(
+            title = "火山引擎 API Key",
+            initial = podcastConfig.apiKey,
+            confirmLabel = "保存",
+            placeholder = "控制台 → API Key 管理",
+            maxLength = 200,
+            allowEmpty = true,
+            onConfirm = { key ->
+                vm.updatePodcastConfig { it.copy(apiKey = key) }
+                editingAi = null
+            },
+            onDismiss = { editingAi = null },
+        )
+
+        AiField.MODEL -> TextInputDialog(
+            title = "自定义模型名",
+            initial = aiConfig.model,
+            confirmLabel = "保存",
+            placeholder = AiSettings.DEFAULT_MODEL,
+            maxLength = 60,
+            onConfirm = { model ->
+                vm.updateAiConfig { it.copy(model = model) }
+                editingAi = null
+            },
+            onDismiss = { editingAi = null },
+        )
+
+        null -> Unit
+    }
+    if (showServerPicker) {
+        LyricsServerDialog(
+            current = lyricsServer,
+            onPick = {
+                vm.setLyricsServer(it)
+                showServerPicker = false
+            },
+            onDismiss = { showServerPicker = false },
+        )
+    }
+    if (showModelPicker) {
+        ModelDialog(
+            vm = vm,
+            current = aiConfig.model,
+            thinking = aiConfig.thinking,
+            baseUrl = aiConfig.baseUrl,
+            onPick = { model -> vm.updateAiConfig { it.copy(model = model) } },
+            onThinking = { on -> vm.updateAiConfig { it.copy(thinking = on) } },
+            onCustom = {
+                showModelPicker = false
+                editingAi = AiField.MODEL
+            },
+            onEditUrl = {
+                showModelPicker = false
+                editingAi = AiField.URL
+            },
+            onDismiss = { showModelPicker = false },
+        )
+    }
+    if (showHostsPicker) {
+        ChoiceDialog(
+            title = "主播",
+            options = PodcastHosts.entries.map { it.label },
+            selected = podcastConfig.hosts.ordinal,
+            onPick = { i ->
+                vm.updatePodcastConfig { it.copy(hosts = PodcastHosts.entries[i]) }
+                showHostsPicker = false
+            },
+            onDismiss = { showHostsPicker = false },
+        )
+    }
+    if (showFrequencyPicker) {
+        ChoiceDialog(
+            title = "播放频率",
+            options = PodcastFrequency.entries.map { it.label },
+            selected = podcastConfig.frequency.ordinal,
+            onPick = { i ->
+                vm.updatePodcastConfig { it.copy(frequency = PodcastFrequency.entries[i]) }
+                showFrequencyPicker = false
+            },
+            onDismiss = { showFrequencyPicker = false },
+        )
+    }
+    if (showEnginePicker) {
+        EngineDialog(
+            vm = vm,
+            current = podcastConfig.engine,
+            onPick = { engine -> vm.updatePodcastConfig { it.copy(engine = engine) } },
+            onDismiss = { showEnginePicker = false },
+        )
+    }
+    if (showFlavorPicker) {
+        FlavorDialog(
+            config = podcastConfig,
+            onPick = { flavor ->
+                vm.updatePodcastConfig { it.copy(flavor = flavor) }
+                // "自定义"还没写过：直接打开修改窗口
+                if (flavor == PodcastFlavor.CUSTOM && !podcastConfig.isEdited(flavor)) {
+                    showFlavorPicker = false
+                    editingFlavor = flavor
+                }
+            },
+            onEdit = { flavor ->
+                showFlavorPicker = false
+                editingFlavor = flavor
+            },
+            onDismiss = { showFlavorPicker = false },
+        )
+    }
+    editingFlavor?.let { flavor ->
+        FlavorEditDialog(
+            flavor = flavor,
+            config = podcastConfig,
+            onSave = { name, prompt ->
+                vm.updatePodcastConfig { it.withEdit(flavor, name, prompt) }
+                editingFlavor = null
+                showFlavorPicker = true
+            },
+            onDismiss = {
+                editingFlavor = null
+                showFlavorPicker = true
+            },
+        )
+    }
+    if (showStylePicker) {
+        ChoiceDialog(
+            title = "节目形式",
+            options = PodcastStyle.entries.map { it.label },
+            selected = podcastConfig.style.ordinal,
+            onPick = { i ->
+                vm.updatePodcastConfig { it.copy(style = PodcastStyle.entries[i]) }
+                showStylePicker = false
+            },
+            onDismiss = { showStylePicker = false },
+        )
+    }
+    info?.let { i ->
+        InfoDialog(title = i.title, message = i.message, onDismiss = { info = null })
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1024f / 1024f)
+    else -> "${(bytes + 1023) / 1024} KB"
+}
+
+/** 单选列表弹窗 */
+@Composable
+private fun ChoiceDialog(
+    title: String,
+    options: List<String>,
+    selected: Int,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                options.forEachIndexed { i, label ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(i) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = i == selected, onClick = { onPick(i) })
+                        Spacer(Modifier.width(4.dp))
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 排除的文件夹：逐个取消排除；在首页"文件夹"标签的 ⋮ 菜单里添加 */
+@Composable
+private fun ExcludedFoldersDialog(folders: Set<String>, onRestore: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("排除的文件夹") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (folders.isEmpty()) {
+                    Text("无。在首页\"文件夹\"里点文件夹右侧 ⋮ →\"排除这个文件夹\"", style = MaterialTheme.typography.bodyMedium)
+                }
+                folders.sorted().forEach { path ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            shortPath(path),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { onRestore(path) }) { Text("取消排除") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 节目风格：内置几种 + 每首随机 + 自定义；每种都可以点"改"修改名称和提示词 */
+@Composable
+private fun FlavorDialog(
+    config: PodcastConfig,
+    onPick: (PodcastFlavor) -> Unit,
+    onEdit: (PodcastFlavor) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("节目风格") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                PodcastFlavor.entries.forEach { flavor ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(flavor) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = flavor == config.flavor, onClick = { onPick(flavor) })
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            config.nameOf(flavor),
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (flavor.editable) {
+                            TextButton(onClick = { onEdit(flavor) }) { Text("改") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 修改某个节目风格的名称和提示词；"恢复默认"把输入框换回内置内容，保存后生效 */
+@Composable
+private fun FlavorEditDialog(
+    flavor: PodcastFlavor,
+    config: PodcastConfig,
+    onSave: (name: String, prompt: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember(flavor) { mutableStateOf(config.nameOf(flavor)) }
+    var prompt by remember(flavor) { mutableStateOf(config.promptOf(flavor)) }
+    val isDefault = name.trim() == flavor.label && prompt.trim() == flavor.defaultPrompt
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("修改节目风格") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(12) },
+                    label = { Text("名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it.take(1500) },
+                    label = { Text("提示词") },
+                    minLines = 6,
+                    maxLines = 12,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    "${prompt.length} / 1500",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.End),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    name = flavor.label
+                    prompt = flavor.defaultPrompt
+                },
+                enabled = !isDefault,
+            ) { Text("恢复默认") }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(
+                    onClick = { onSave(name, prompt) },
+                    enabled = name.isNotBlank() && prompt.isNotBlank(),
+                ) { Text("保存") }
+            }
+        },
+    )
+}
+
+/**
+ * 模型弹窗：从 DeepSeek 获取可用模型（GET /models，失败时用内置列表）、自定义模型、
+ * 启用深度思考、接口地址、查询余额（能查到余额说明 Key 和网络都没问题）。
+ */
+@Composable
+private fun ModelDialog(
+    vm: MainViewModel,
+    current: String,
+    thinking: Boolean,
+    baseUrl: String,
+    onPick: (String) -> Unit,
+    onThinking: (Boolean) -> Unit,
+    onCustom: () -> Unit,
+    onEditUrl: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var models by remember { mutableStateOf<List<DeepSeekClient.ModelInfo>?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var balance by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    LaunchedEffect(baseUrl) {
+        loading = true
+        models = vm.aiModels()
+        loading = false
+    }
+    val list = models?.takeIf { it.isNotEmpty() }
+        ?: AiSettings.MODELS.map { DeepSeekClient.ModelInfo(it, null, null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("模型") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在获取模型列表…", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (models == null) {
+                    Text(
+                        "没能获取模型列表，显示内置列表",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                list.forEach { model ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(model.id) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = model.id == current, onClick = { onPick(model.id) })
+                        Spacer(Modifier.width(4.dp))
+                        Column {
+                            Text(model.id, style = MaterialTheme.typography.bodyLarge)
+                            val hint = listOfNotNull(
+                                model.name,
+                                model.contextWindow?.let { "上下文 ${it / 1000}K" },
+                            ).joinToString(" · ")
+                            if (hint.isNotEmpty()) {
+                                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                val isCustom = list.none { it.id == current }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onCustom)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = isCustom, onClick = onCustom)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isCustom) "自定义：$current" else "自定义…", style = MaterialTheme.typography.bodyLarge)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onThinking(!thinking) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("启用深度思考", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Switch(checked = thinking, onCheckedChange = onThinking)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onEditUrl)
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("接口地址", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(baseUrl.removePrefix("https://"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                balance?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (it.startsWith("连接正常")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !checking,
+                onClick = {
+                    checking = true
+                    balance = "正在查询…"
+                    scope.launch {
+                        balance = vm.aiBalance()
+                        checking = false
+                    }
+                },
+            ) { Text("查询余额") }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 语音服务弹窗：选择服务，并可直接测试当前选中的服务 */
+@Composable
+private fun EngineDialog(
+    vm: MainViewModel,
+    current: PodcastEngine,
+    onPick: (PodcastEngine) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var result by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("语音服务") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                PodcastEngine.entries.forEach { engine ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onPick(engine)
+                                result = null
+                            }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = engine == current, onClick = {
+                            onPick(engine)
+                            result = null
+                        })
+                        Spacer(Modifier.width(4.dp))
+                        Text(engine.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                result?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (it.contains("连接成功") || it.startsWith("正在")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !testing,
+                onClick = {
+                    testing = true
+                    result = "正在测试 ${current.label}…"
+                    scope.launch {
+                        result = vm.testPodcast()
+                        testing = false
+                    }
+                },
+            ) { Text("测试连接") }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 把歌词文件夹的授权地址显示成"内部存储/Music"这样的可读路径 */
+private fun folderLabel(uri: String): String = runCatching {
+    val docId = DocumentsContract.getTreeDocumentId(Uri.parse(uri))
+    val volume = docId.substringBefore(':')
+    val path = docId.substringAfter(':', "")
+    val root = if (volume.equals("primary", ignoreCase = true)) "内部存储" else volume
+    if (path.isEmpty()) root else "$root/$path"
+}.getOrDefault(uri)
+
+/** 分组标题；有说明时右侧显示 ⓘ 按钮 */
+@Composable
+private fun SectionTitle(text: String, onInfo: (() -> Unit)? = null) {
+    Column {
+        HorizontalDivider(Modifier.padding(top = 8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 4.dp, top = 4.dp)
+                .height(40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            if (onInfo != null) {
+                IconButton(onClick = onInfo) {
+                    Icon(
+                        painterResource(R.drawable.ic_info),
+                        contentDescription = "说明",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 单行设置项：左边标题，右边当前值 */
+@Composable
+private fun SettingItem(title: String, value: String? = null, onClick: (() -> Unit)?) {
+    val base = Modifier.fillMaxWidth()
+    Row(
+        modifier = (if (onClick != null) base.clickable(onClick = onClick) else base)
+            .padding(horizontal = 16.dp)
+            .height(52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        if (value != null) {
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitch(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp)
+            .height(52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * 白天/夜晚切换：胶囊形开关，左边太阳、右边月亮，圆形滑块滑到当前模式上。
+ */
+@Composable
+private fun DayNightToggle(dark: Boolean, onToggle: (Boolean) -> Unit) {
+    val width = 76.dp
+    val height = 38.dp
+    val knob = 30.dp
+    val inset = (height - knob) / 2
+    val knobOffset by animateDpAsState(
+        targetValue = if (dark) width - knob - inset else inset,
+        animationSpec = tween(300),
+        label = "dayNightKnob",
+    )
+    val trackColor by animateColorAsState(
+        targetValue = if (dark) Color(0xFF2B3A55) else Color(0xFFFFE7A3),
+        animationSpec = tween(300),
+        label = "dayNightTrack",
+    )
+    Box(
+        modifier = Modifier
+            .size(width, height)
+            .clip(CircleShape)
+            .background(trackColor)
+            .clickable { onToggle(!dark) },
+    ) {
+        // 底下的两个小图标
+        Icon(
+            painterResource(R.drawable.ic_sun),
+            contentDescription = null,
+            tint = Color(0xFFE59B00).copy(alpha = 0.6f),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 10.dp)
+                .size(18.dp),
+        )
+        Icon(
+            painterResource(R.drawable.ic_moon),
+            contentDescription = null,
+            tint = Color(0xFFCFD8F0).copy(alpha = 0.6f),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 10.dp)
+                .size(18.dp),
+        )
+        // 滑块：当前模式的图标
+        Box(
+            modifier = Modifier
+                .offset(x = knobOffset, y = inset)
+                .size(knob)
+                .shadow(2.dp, CircleShape)
+                .background(if (dark) Color(0xFF101828) else Color.White, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(if (dark) R.drawable.ic_moon else R.drawable.ic_sun),
+                contentDescription = if (dark) "深色" else "浅色",
+                tint = if (dark) Color(0xFFFFD54F) else Color(0xFFF5A300),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+/** 选择歌词服务器 */
+@Composable
+private fun LyricsServerDialog(
+    current: LyricsServer,
+    onPick: (LyricsServer) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("歌词服务器") },
+        text = {
+            Column {
+                LyricsServer.entries.forEach { server ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(server) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = server == current, onClick = { onPick(server) })
+                        Spacer(Modifier.width(4.dp))
+                        Text(server.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
