@@ -309,6 +309,49 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         player.playQueue(list, start)
     }
 
+    /** 播放整个歌单：清空当前队列，换成这个歌单 */
+    fun playPlaylist(playlistId: Long, name: String) {
+        viewModelScope.launch {
+            val list = playlistTracks(playlistId)
+            if (list.isEmpty()) {
+                toast("歌单「$name」是空的")
+            } else {
+                playAll(list, QueueSource.playlist(playlistId, name))
+            }
+        }
+    }
+
+    /** 正在播放的歌单上一次的内容（歌单 id 和歌曲 id），用来判断歌单改了什么 */
+    private var syncedPlaylist: Pair<Long, List<Long>>? = null
+
+    init {
+        watchPlayingPlaylist()
+    }
+
+    /**
+     * 正在播放的是某个歌单时，歌单一改（加歌、删歌、排序），播放队列跟着同步，正在播放的这首不中断
+     */
+    private fun watchPlayingPlaylist() {
+        viewModelScope.launch {
+            combine(library.playlistVersion, settings.queueSource, trackMap) { _, source, _ -> source }
+                .collect { source ->
+                    if (source?.isPlaylist != true) {
+                        syncedPlaylist = null
+                        return@collect
+                    }
+                    // 歌单被删了：保留当前队列，不同步
+                    if (library.playlists.value.none { it.id == source.playlistId }) return@collect
+                    val list = playlistTracks(source.playlistId)
+                    val ids = list.map { it.id }
+                    val prev = syncedPlaylist
+                    syncedPlaylist = source.playlistId to ids
+                    // 刚开始播放这个歌单（队列已经是它）：只记下内容
+                    if (prev == null || prev.first != source.playlistId || prev.second == ids) return@collect
+                    player.syncWithList(list, prev.second.toSet())
+                }
+        }
+    }
+
     // ---- 歌单指定的均衡器 ----
 
     fun playlistEq(playlistId: Long): PlaylistEq = settings.playlistEq(playlistId)

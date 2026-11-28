@@ -3,6 +3,10 @@ package com.yang.jianyin.ui.library
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
 import com.yang.jianyin.library.MusicFolder
 import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
@@ -42,7 +46,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -93,7 +96,10 @@ fun HomeScreen(
     val tracks by vm.tracks.collectAsStateWithLifecycle()
     val scanState by vm.scanState.collectAsStateWithLifecycle()
     val sortOrder by vm.sortOrder.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // 标签页：点标签或左右滑动切换
+    val pagerState = rememberPagerState(pageCount = { TABS.size })
+    val tab = pagerState.currentPage
+    val scope = rememberCoroutineScope()
 
     // ---- 权限 ----
     var hasPermission by remember { mutableStateOf(Permissions.hasAudio(context)) }
@@ -170,7 +176,7 @@ fun HomeScreen(
                     TABS.forEachIndexed { index, label ->
                         Tab(
                             selected = tab == index,
-                            onClick = { tab = index },
+                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
                             text = { Text(label) },
                         )
                     }
@@ -190,12 +196,18 @@ fun HomeScreen(
                 onOpenSettings = { Permissions.openAppSettings(context) },
             )
         } else {
-            when (tab) {
-                0 -> SongsTab(vm, padding, scanning, onOpenSettings)
-                1 -> FavoritesTab(vm, padding)
-                2 -> PlaylistsTab(vm, padding, onOpenPlaylist, onOpenAiPlaylist)
-                3 -> FoldersTab(vm, padding)
-                else -> RecentTab(vm, padding)
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                key = { it },
+            ) { page ->
+                when (page) {
+                    0 -> SongsTab(vm, padding, scanning, onOpenSettings)
+                    1 -> FavoritesTab(vm, padding)
+                    2 -> PlaylistsTab(vm, padding, onOpenPlaylist, onOpenAiPlaylist)
+                    3 -> FoldersTab(vm, padding, active = pagerState.currentPage == 3)
+                    else -> RecentTab(vm, padding)
+                }
             }
         }
     }
@@ -369,6 +381,7 @@ private fun PlaylistsTab(
             PlaylistRow(
                 playlist = p,
                 onClick = { onOpenPlaylist(p.id) },
+                onPlay = { vm.playPlaylist(p.id, p.name) },
                 onRename = { renaming = p },
                 onToggleHidden = { vm.setPlaylistHidden(p.id, !p.hiddenInLibrary) },
                 onEq = { eqFor = p },
@@ -435,6 +448,7 @@ private fun PlaylistsTab(
 private fun PlaylistRow(
     playlist: PlaylistSummary,
     onClick: () -> Unit,
+    onPlay: () -> Unit,
     onRename: () -> Unit,
     onToggleHidden: () -> Unit,
     onEq: () -> Unit,
@@ -467,6 +481,11 @@ private fun PlaylistRow(
                 )
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("播放") },
+                    onClick = { menuOpen = false; onPlay() },
+                    enabled = playlist.trackCount > 0,
+                )
                 DropdownMenuItem(text = { Text("重命名") }, onClick = { menuOpen = false; onRename() })
                 DropdownMenuItem(text = { Text("均衡器") }, onClick = { menuOpen = false; onEq() })
                 DropdownMenuItem(
@@ -482,13 +501,14 @@ private fun PlaylistRow(
 // ======================= 文件夹 =======================
 
 @Composable
-private fun FoldersTab(vm: MainViewModel, padding: PaddingValues) {
+private fun FoldersTab(vm: MainViewModel, padding: PaddingValues, active: Boolean) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     var openPath by rememberSaveable { mutableStateOf<String?>(null) }
     val open = openPath?.let { p -> folders.firstOrNull { it.path == p } }
 
     if (open != null) {
-        BackHandler { openPath = null }
+        // 只在当前就是"文件夹"标签时拦截返回键（滑到相邻标签时这一页可能还在）
+        BackHandler(enabled = active) { openPath = null }
         val tracks = remember(open, folders) { vm.folderTracks(open.path) }
         val source = QueueSource("文件夹 · ${open.name}")
         TrackList(

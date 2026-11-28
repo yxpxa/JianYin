@@ -262,6 +262,56 @@ class PlayerConnection(private val context: Context) {
         }
     }
 
+    /**
+     * 正在播放的歌单改了：把播放队列同步成新的歌单，正在播放的这首不中断。
+     * - 从歌单删掉的歌移出队列（正在播放的那首除外，播完再说）
+     * - 新加进歌单的歌按歌单顺序插进队列
+     * - 歌单排序变了，队列跟着调整（随机模式下不调，反正是随机顺序）
+     * - "下一首播放""添加到播放队列"手动加进来的其他歌保留
+     * @param oldIds 改之前歌单里的歌，用来判断哪些是"从歌单删掉的"
+     */
+    fun syncWithList(target: List<Track>, oldIds: Set<Long>) = withController { c ->
+        if (c.mediaItemCount == 0) return@withController
+        val targetIds = target.map { it.id }
+        val targetSet = targetIds.toSet()
+        fun idAt(i: Int): Long? = c.getMediaItemAt(i).mediaId.toLongOrNull()
+        fun queueIds(): List<Long?> = (0 until c.mediaItemCount).map(::idAt)
+
+        // 1. 移除从歌单删掉的
+        for (i in c.mediaItemCount - 1 downTo 0) {
+            val id = idAt(i) ?: continue
+            if (id in oldIds && id !in targetSet && i != c.currentMediaItemIndex) c.removeMediaItem(i)
+        }
+
+        // 2. 插入新加的：放在歌单里前一首的后面；前面都不在队列里就放在下一首的前面；都没有就加到末尾
+        val byId = target.associateBy { it.id }
+        targetIds.forEachIndexed { k, id ->
+            val ids = queueIds()
+            if (id in ids) return@forEachIndexed
+            val prev = (k - 1 downTo 0).firstNotNullOfOrNull { j -> ids.indexOf(targetIds[j]).takeIf { it >= 0 } }
+            val next = (k + 1 until targetIds.size).firstNotNullOfOrNull { j -> ids.indexOf(targetIds[j]).takeIf { it >= 0 } }
+            val at = when {
+                prev != null -> prev + 1
+                next != null -> next
+                else -> c.mediaItemCount
+            }
+            c.addMediaItem(at, byId.getValue(id).toMediaItem())
+        }
+
+        // 3. 顺序播放时，队列里歌单的歌按歌单顺序排列（只在它们原来占的位置之间调换）
+        if (!c.shuffleModeEnabled) {
+            targetIds.forEachIndexed { k, id ->
+                val ids = queueIds()
+                val positions = ids.indices.filter { ids[it] in targetSet }
+                val pos = positions.getOrNull(k) ?: return@forEachIndexed
+                if (ids[pos] != id) {
+                    val from = ids.indexOf(id)
+                    if (from > pos) c.moveMediaItem(from, pos)
+                }
+            }
+        }
+    }
+
     private fun syncQueue(p: Player) {
         val timeline = p.currentTimeline
         val shuffled = p.shuffleModeEnabled
