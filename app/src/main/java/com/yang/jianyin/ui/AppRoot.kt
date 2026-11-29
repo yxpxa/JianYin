@@ -43,6 +43,7 @@ import com.yang.jianyin.ui.settings.PodcastCacheScreen
 import com.yang.jianyin.ui.settings.SettingsScreen
 import com.yang.jianyin.ui.player.QueueSheet
 import kotlinx.coroutines.launch
+import com.yang.jianyin.ui.player.animationsDisabled
 
 /** App 里的页面 */
 sealed interface Screen {
@@ -133,6 +134,8 @@ fun AppRoot() {
     if (showQueue) {
         QueueSheet(vm = vm, onDismiss = { showQueue = false })
     }
+    val spectrumOn by vm.spectrumEnabled.collectAsStateWithLifecycle()
+    val noAnimations = animationsDisabled()
     val miniPlayer: @Composable () -> Unit = {
         if (playerState.hasMedia) {
             val position = rememberPlaybackPosition(playerState, vm::currentPositionMs)
@@ -143,6 +146,7 @@ fun AppRoot() {
                 onTogglePlay = vm::togglePlay,
                 onNext = vm::next,
                 onQueue = { showQueue = true },
+                spectrum = if (spectrumOn && !noAnimations) vm.spectrum else null,
             )
         }
     }

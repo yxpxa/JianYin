@@ -91,7 +91,10 @@ private enum class SettingsInfo(val title: String, val message: String) {
             "第一首新歌开始播放后约 1 秒内完成测量并平滑调整，测量结果会保存，以后直接使用；" +
             "太响的歌降低音量，太轻的歌适当提升（最多 +6 dB，带限幅不易破音）\n\n" +
             "• 文件里带 ReplayGain 音量标签的歌直接按标签调整，不用测量\n\n" +
-            "• 插耳机自动播放：插上有线耳机、连上蓝牙耳机时接着播（简音要在后台运行着）；拔掉耳机自动暂停\n\n" +
+            "• 插耳机自动播放：插上有线耳机时接着播（简音要在后台运行着）；拔掉耳机、断开蓝牙自动暂停\n\n" +
+            "• 允许线控耳机控制播放：有线耳机上的按键可以播放/暂停、切歌；关闭后插着有线耳机时按键不起作用（蓝牙耳机不受影响）\n\n" +
+            "• 允许蓝牙设备唤醒播放：连上蓝牙耳机、音箱、车载蓝牙时接着播；关闭后连上不会自动播放，连上后 10 秒内车机自动发来的\"播放\"也会忽略，之后手动按播放照常有效\n\n" +
+            "• 车载蓝牙歌词：连着蓝牙时，把当前这句歌词当作歌名发给车机，车机屏幕上就能看到滚动的歌词（歌名和歌手显示在第二行）；连着蓝牙期间，通知栏和锁屏的歌名也会显示歌词。需要车机支持显示歌名\n\n" +
             "• 均衡器与音效：调整各频段和低音",
     ),
     LYRICS(
@@ -172,6 +175,10 @@ fun SettingsScreen(
     val onlineArtwork by vm.onlineArtwork.collectAsStateWithLifecycle()
     val loudnessNormalize by vm.loudnessNormalize.collectAsStateWithLifecycle()
     val headsetAutoplay by vm.headsetAutoplay.collectAsStateWithLifecycle()
+    val bluetoothWake by vm.bluetoothWake.collectAsStateWithLifecycle()
+    val wiredControl by vm.wiredControl.collectAsStateWithLifecycle()
+    val bluetoothLyrics by vm.bluetoothLyrics.collectAsStateWithLifecycle()
+    val spectrumEnabled by vm.spectrumEnabled.collectAsStateWithLifecycle()
     val excludedFolders by vm.excludedFolders.collectAsStateWithLifecycle()
     var showExcluded by remember { mutableStateOf(false) }
     var downloadedArtwork by remember { mutableIntStateOf(0) }
@@ -255,6 +262,11 @@ fun SettingsScreen(
                 onClick = { showThemePicker = true },
             )
             SettingSwitch(
+                title = "播放键频谱动画",
+                checked = spectrumEnabled,
+                onCheckedChange = vm::setSpectrumEnabled,
+            )
+            SettingSwitch(
                 title = "在线下载封面",
                 checked = onlineArtwork,
                 onCheckedChange = vm::setOnlineArtwork,
@@ -276,6 +288,21 @@ fun SettingsScreen(
                 title = "插耳机自动播放",
                 checked = headsetAutoplay,
                 onCheckedChange = vm::setHeadsetAutoplay,
+            )
+            SettingSwitch(
+                title = "允许线控耳机控制播放",
+                checked = wiredControl,
+                onCheckedChange = vm::setWiredControl,
+            )
+            SettingSwitch(
+                title = "允许蓝牙设备唤醒播放",
+                checked = bluetoothWake,
+                onCheckedChange = vm::setBluetoothWake,
+            )
+            SettingSwitch(
+                title = "车载蓝牙歌词",
+                checked = bluetoothLyrics,
+                onCheckedChange = vm::setBluetoothLyrics,
             )
             SettingItem("均衡器与音效", value = effects.globalLabel.ifEmpty { null }, onClick = onOpenEqualizer)
             SettingItem("睡眠定时", value = sleepTimerLabel(sleepState) ?: "关闭", onClick = { showSleepDialog = true })

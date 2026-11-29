@@ -22,15 +22,22 @@ import com.yang.jianyin.playback.SpectrumProcessor
  * 系统关闭了动画时（无障碍"移除动画"）由调用方显示普通的暂停图标（见 animationsDisabled）。
  */
 @Composable
-fun SpectrumBars(spectrum: SpectrumProcessor, color: Color, modifier: Modifier = Modifier) {
-    val bars = remember { mutableStateListOf(*Array(SpectrumProcessor.BANDS) { MIN_BAR }) }
+fun SpectrumBars(
+    spectrum: SpectrumProcessor,
+    color: Color,
+    modifier: Modifier = Modifier,
+    /** 显示几根：5 = 每个频段一根；3 = 低/中/高（相邻频段取较大值） */
+    barCount: Int = SpectrumProcessor.BANDS,
+) {
+    val count = barCount.coerceIn(1, SpectrumProcessor.BANDS)
+    val bars = remember(count) { mutableStateListOf(*Array(count) { MIN_BAR }) }
 
-    // 只在显示时让处理器计算，离开播放页就停
+    // 只在显示时让处理器计算，不显示就停
     DisposableEffect(spectrum) {
-        spectrum.enabled = true
-        onDispose { spectrum.enabled = false }
+        spectrum.acquire()
+        onDispose { spectrum.release() }
     }
-    LaunchedEffect(spectrum) {
+    LaunchedEffect(spectrum, count) {
         var last = 0L
         while (true) {
             withFrameNanos { now ->
@@ -38,7 +45,12 @@ fun SpectrumBars(spectrum: SpectrumProcessor, color: Color, modifier: Modifier =
                 last = now
                 val target = spectrum.levels
                 for (i in bars.indices) {
-                    val goal = target.getOrElse(i) { 0f }.coerceAtLeast(MIN_BAR)
+                    // 第 i 根对应的频段范围
+                    val from = i * SpectrumProcessor.BANDS / count
+                    val to = ((i + 1) * SpectrumProcessor.BANDS / count).coerceAtLeast(from + 1)
+                    var level = 0f
+                    for (b in from until to) level = maxOf(level, target.getOrElse(b) { 0f })
+                    val goal = level.coerceAtLeast(MIN_BAR)
                     val current = bars[i]
                     // 上升：约 40ms 追上；回落：约 150ms，鼓点之间能落下去
                     val speed = if (goal > current) 25f else 7f

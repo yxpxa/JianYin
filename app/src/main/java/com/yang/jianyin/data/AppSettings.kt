@@ -57,12 +57,48 @@ class AppSettings(context: Context) {
 
     private val _headsetAutoplay = MutableStateFlow(prefs.getBoolean(KEY_HEADSET_AUTOPLAY, false))
 
-    /** 插上耳机或连上蓝牙耳机时自动继续播放（默认关闭） */
+    /** 插上有线耳机时自动继续播放（默认关闭；1.2.0 起蓝牙单独设置，见 [bluetoothWake]） */
     val headsetAutoplay: StateFlow<Boolean> = _headsetAutoplay.asStateFlow()
 
     fun setHeadsetAutoplay(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_HEADSET_AUTOPLAY, enabled) }
         _headsetAutoplay.value = enabled
+    }
+
+    // 以前"插耳机自动播放"也管蓝牙，所以默认值沿用它
+    private val _bluetoothWake = MutableStateFlow(
+        prefs.getBoolean(KEY_BLUETOOTH_WAKE, prefs.getBoolean(KEY_HEADSET_AUTOPLAY, false)),
+    )
+
+    /**
+     * 允许蓝牙设备唤醒播放：连上蓝牙耳机、音箱、车载蓝牙时自动继续播放。
+     * 关闭时连上后不自动播放，连上后 10 秒内设备发来的"播放"指令也忽略（车机连上常会自动发一次）。
+     */
+    val bluetoothWake: StateFlow<Boolean> = _bluetoothWake.asStateFlow()
+
+    fun setBluetoothWake(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_BLUETOOTH_WAKE, enabled) }
+        _bluetoothWake.value = enabled
+    }
+
+    private val _wiredControl = MutableStateFlow(prefs.getBoolean(KEY_WIRED_CONTROL, true))
+
+    /** 允许有线耳机上的按键（线控）控制播放、暂停、切歌（默认开启） */
+    val wiredControl: StateFlow<Boolean> = _wiredControl.asStateFlow()
+
+    fun setWiredControl(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_WIRED_CONTROL, enabled) }
+        _wiredControl.value = enabled
+    }
+
+    private val _bluetoothLyrics = MutableStateFlow(prefs.getBoolean(KEY_BLUETOOTH_LYRICS, false))
+
+    /** 车载蓝牙歌词：连着蓝牙时，把当前这句歌词当作歌名发给车机显示（默认关闭） */
+    val bluetoothLyrics: StateFlow<Boolean> = _bluetoothLyrics.asStateFlow()
+
+    fun setBluetoothLyrics(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_BLUETOOTH_LYRICS, enabled) }
+        _bluetoothLyrics.value = enabled
     }
 
     // ---------------- 音乐库 ----------------
@@ -128,6 +164,16 @@ class AppSettings(context: Context) {
     fun setAutoShowLyrics(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_AUTO_SHOW_LYRICS, enabled) }
         _autoShowLyrics.value = enabled
+    }
+
+    private val _spectrumEnabled = MutableStateFlow(prefs.getBoolean(KEY_SPECTRUM, true))
+
+    /** 播放键里的频谱条动画（播放页和迷你播放条），默认开启 */
+    val spectrumEnabled: StateFlow<Boolean> = _spectrumEnabled.asStateFlow()
+
+    fun setSpectrumEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_SPECTRUM, enabled) }
+        _spectrumEnabled.value = enabled
     }
 
     private val _onlineLyrics = MutableStateFlow(prefs.getBoolean(KEY_ONLINE_LYRICS, true))
@@ -296,6 +342,10 @@ class AppSettings(context: Context) {
         private const val KEY_PLAY_MODE = "play_mode"
         private const val KEY_LAST_QUEUE = "last_queue"
         private const val KEY_HEADSET_AUTOPLAY = "headset_autoplay"
+        private const val KEY_BLUETOOTH_WAKE = "bluetooth_wake"
+        private const val KEY_WIRED_CONTROL = "wired_control"
+        private const val KEY_BLUETOOTH_LYRICS = "bluetooth_lyrics"
+        private const val KEY_SPECTRUM = "spectrum_enabled"
         private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
         private const val KEY_SCAN_RULES_VERSION = "scan_rules_version"
         private const val KEY_SORT_ORDER = "sort_order"

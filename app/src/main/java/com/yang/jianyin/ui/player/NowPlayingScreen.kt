@@ -108,7 +108,8 @@ fun NowPlayingScreen(
     onOpenPlaylist: (Long) -> Unit = {},
 ) {
     val state by vm.playerState.collectAsStateWithLifecycle()
-    val noAnimations = animationsDisabled()
+    val spectrumOn by vm.spectrumEnabled.collectAsStateWithLifecycle()
+    val noAnimations = animationsDisabled() || !spectrumOn
     val favorites by vm.favoriteIds.collectAsStateWithLifecycle()
     val sleepState by vm.sleepTimerState.collectAsStateWithLifecycle()
     val autoShowLyrics by vm.autoShowLyrics.collectAsStateWithLifecycle()

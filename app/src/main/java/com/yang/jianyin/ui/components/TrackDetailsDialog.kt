@@ -1,8 +1,5 @@
 package com.yang.jianyin.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.yang.jianyin.data.Track
 import com.yang.jianyin.ui.MainViewModel
@@ -39,7 +35,6 @@ fun TrackDetailsDialog(
     onDismiss: () -> Unit,
     onEdited: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
     if (editing) {
         EditTrackDialog(track = track, vm = vm, onDismiss = onDismiss, onSaved = onEdited)
@@ -91,18 +86,5 @@ fun TrackDetailsDialog(
                 TextButton(onClick = onDismiss) { Text("关闭") }
             }
         },
-        dismissButton = {
-            TextButton(
-                onClick = {
-                    copyToClipboard(context, track.path)
-                    vm.toast("已复制文件路径")
-                },
-            ) { Text("复制路径") }
-        },
     )
-}
-
-private fun copyToClipboard(context: Context, text: String) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("path", text))
 }

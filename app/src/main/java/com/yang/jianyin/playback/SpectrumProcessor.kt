@@ -13,6 +13,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 播放键里跳动的频谱条用的数据。
@@ -20,14 +21,32 @@ import kotlin.math.sqrt
  * 作为 ExoPlayer 音频链路里的一个"旁听"处理器：声音原样通过，同时把左右声道混成单声道，
  * 每攒够 1024 个采样做一次 FFT，按低音到高音分成 [BANDS] 段，算出 0–1 的强度。
  * 不需要录音权限（系统的 Visualizer 要录音权限），也不受系统音效、音量影响。
- * 只在播放页显示频谱时才计算（[enabled]），平时只是把数据原样传过去。
+ * 只在界面显示频谱时才计算（[acquire]/[release]），平时只是把数据原样传过去。
  */
 @OptIn(UnstableApi::class)
 class SpectrumProcessor : BaseAudioProcessor() {
 
-    /** 界面正在显示频谱时设为 true */
+    /** 正在显示频谱的界面数（播放页和迷你播放条可能同时在） */
+    private val users = AtomicInteger(0)
+
+    /** 有界面在显示频谱时为 true */
     @Volatile
     var enabled = false
+        private set
+
+    /** 开始显示频谱 */
+    fun acquire() {
+        users.incrementAndGet()
+        enabled = true
+    }
+
+    /** 不再显示频谱 */
+    fun release() {
+        if (users.decrementAndGet() <= 0) {
+            users.set(0)
+            enabled = false
+        }
+    }
 
     /** 最新一次的各段强度（0–1），界面每帧读取 */
     @Volatile

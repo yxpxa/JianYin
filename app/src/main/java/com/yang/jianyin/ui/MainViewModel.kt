@@ -119,6 +119,18 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     fun setHeadsetAutoplay(enabled: Boolean) = settings.setHeadsetAutoplay(enabled)
 
+    val bluetoothWake: StateFlow<Boolean> = settings.bluetoothWake
+    fun setBluetoothWake(enabled: Boolean) = settings.setBluetoothWake(enabled)
+
+    val wiredControl: StateFlow<Boolean> = settings.wiredControl
+    fun setWiredControl(enabled: Boolean) = settings.setWiredControl(enabled)
+
+    val bluetoothLyrics: StateFlow<Boolean> = settings.bluetoothLyrics
+    fun setBluetoothLyrics(enabled: Boolean) = settings.setBluetoothLyrics(enabled)
+
+    val spectrumEnabled: StateFlow<Boolean> = settings.spectrumEnabled
+    fun setSpectrumEnabled(enabled: Boolean) = settings.setSpectrumEnabled(enabled)
+
     // ---- AI ----
     val aiConfig: StateFlow<AiConfig> = c.aiSettings.config
     /** 歌曲 id → 标签（AI 打的或手动改的） */

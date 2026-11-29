@@ -170,7 +170,7 @@ fun AiIntroPage(
     }
 }
 
-/** 一段介绍：小标题 + 正文。正文和歌词一样 16sp，1.5 倍行距 */
+/** 一段介绍：小标题 + 正文。正文和歌词一样 16sp，1.5 倍行距，两端对齐 */
 @Composable
 private fun Section(title: String, body: String) {
     Text(
@@ -185,6 +185,7 @@ private fun Section(title: String, body: String) {
     Text(
         body,
         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 24.sp),
+        textAlign = TextAlign.Justify, // 两端对齐，段落右边缘整齐
     )
     Spacer(Modifier.height(16.dp))
 }
