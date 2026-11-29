@@ -35,9 +35,11 @@ import com.yang.jianyin.ui.components.EmptyState
 import com.yang.jianyin.data.QueueSource
 import com.yang.jianyin.ui.components.TrackList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import com.yang.jianyin.lyrics.LyricsHit
 import kotlinx.coroutines.withContext
 
-/** 搜索：歌名、歌手、专辑，支持拼音全拼和首字母 */
+/** 搜索：歌名、歌手、专辑（支持拼音全拼和首字母），以及歌词（繁简互通） */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
@@ -54,7 +56,33 @@ fun SearchScreen(
     val index by produceState<SearchIndex?>(initialValue = null, tracks, tags) {
         value = withContext(Dispatchers.Default) { SearchIndex(tracks, tags) }
     }
-    val results = remember(query, index) { index?.search(query) ?: emptyList() }
+    val titleResults = remember(query, index) { index?.search(query) ?: emptyList() }
+
+    // 歌词搜索：停止输入 300ms 后再查；索引在后台增量建立，建好一批就刷新一次
+    val indexProgress by vm.lyricsIndexProgress.collectAsStateWithLifecycle()
+    val indexVersion by vm.lyricsIndexVersion.collectAsStateWithLifecycle()
+    val lyricHits by produceState(initialValue = emptyList<LyricsHit>(), query, indexVersion) {
+        if (query.isBlank()) {
+            value = emptyList()
+            return@produceState
+        }
+        delay(300)
+        value = runCatching { vm.searchLyrics(query) }.getOrDefault(emptyList())
+    }
+
+    // 歌名匹配的在前；只有歌词匹配的接在后面，并显示命中的那句
+    val titleIds = remember(titleResults) { titleResults.mapTo(HashSet()) { it.id } }
+    val lyricOnly = remember(lyricHits, titleIds) { lyricHits.filter { it.track.id !in titleIds } }
+    val results = remember(titleResults, lyricOnly) { titleResults + lyricOnly.map { it.track } }
+    val extraLines = remember(lyricHits) { lyricHits.associate { it.track.id to it.line } }
+    val labels = remember(titleResults, lyricOnly) {
+        buildMap {
+            if (lyricOnly.isNotEmpty()) {
+                titleResults.firstOrNull()?.let { put(it.id, "歌名、歌手、专辑") }
+                put(lyricOnly.first().track.id, "歌词里包含")
+            }
+        }
+    }
 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -72,7 +100,7 @@ fun SearchScreen(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        placeholder = { Text("歌名、歌手、标签，或拼音如 zjl") },
+                        placeholder = { Text("歌名、歌手、歌词，或拼音如 zjl") },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
                                 IconButton(onClick = { query = "" }) {
@@ -100,13 +128,15 @@ fun SearchScreen(
             query.isBlank() -> EmptyState(
                 padding = padding,
                 title = "搜索本地音乐",
-                message = "可以输入歌名、歌手、专辑；也支持拼音全拼（zhoujielun）和首字母（zjl）。",
+                message = "可以输入歌名、歌手、专辑；也支持拼音全拼（zhoujielun）和首字母（zjl）。\n" +
+                    "只记得一句歌词也行，繁体、简体都能搜到。",
             )
 
             results.isEmpty() -> EmptyState(
                 padding = padding,
                 title = "没有找到",
-                message = "换个关键字试试。",
+                message = indexProgress?.let { "歌词还在整理中（${it.done}/${it.total}），稍后再搜一次试试。" }
+                    ?: "换个关键字试试。歌词搜索只查手机里已有的歌词（播放过、下载过的，或 .lrc 文件）。",
             )
 
             else -> TrackList(
@@ -114,10 +144,14 @@ fun SearchScreen(
                 vm = vm,
                 contentPadding = padding,
                 source = QueueSource.SEARCH,
+                extraLines = extraLines,
+                labelsBefore = labels,
                 header = {
                     item(key = "result_count") {
+                        val progressText = indexProgress?.let { "，歌词整理中 ${it.done}/${it.total}" }.orEmpty()
                         Text(
-                            "找到 ${results.size} 首",
+                            "找到 ${results.size} 首" +
+                                (if (lyricOnly.isNotEmpty()) "（${lyricOnly.size} 首按歌词）" else "") + progressText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

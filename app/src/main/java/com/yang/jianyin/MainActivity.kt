@@ -12,8 +12,8 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.yang.jianyin.data.AppSettings
 import com.yang.jianyin.ui.AppRoot
+import com.yang.jianyin.ui.theme.AppTheme
 import com.yang.jianyin.ui.theme.JianYinTheme
 
 class MainActivity : ComponentActivity() {
@@ -42,11 +42,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by settings.themeMode.collectAsStateWithLifecycle()
-            val dark = when (themeMode) {
-                AppSettings.THEME_LIGHT -> false
-                AppSettings.THEME_DARK -> true
-                else -> isSystemInDarkTheme()
-            }
+            val theme = AppTheme.fromId(themeMode)
+            val dark = theme.isDark(isSystemInDarkTheme())
 
             // 手动选了浅色/深色时，状态栏图标颜色也要跟着变，否则会看不清
             DisposableEffect(dark) {
@@ -59,7 +56,7 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            JianYinTheme(darkTheme = dark) {
+            JianYinTheme(theme = theme) {
                 AppRoot()
             }
         }

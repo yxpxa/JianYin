@@ -25,11 +25,14 @@ import com.yang.jianyin.library.OnlineArtwork
 import com.yang.jianyin.playback.LoudnessNormalizer
 import com.yang.jianyin.playback.NotificationArtwork
 import com.yang.jianyin.lyrics.LyricsRepository
+import com.yang.jianyin.lyrics.LyricsSearch
+import com.yang.jianyin.data.LyricsIndexDao
 import com.yang.jianyin.ui.components.ArtworkLoader
 import com.yang.jianyin.playback.AudioEffects
 import com.yang.jianyin.playback.PlayerConnection
 import com.yang.jianyin.playback.AutoExit
 import com.yang.jianyin.playback.SleepTimer
+import com.yang.jianyin.playback.SpectrumProcessor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -76,6 +79,9 @@ class AppContainer(context: Context) {
     var servicePlayer: androidx.media3.exoplayer.ExoPlayer? = null
     val sleepTimer = SleepTimer(player, appScope)
 
+    /** 播放键里跳动频谱条的数据（播放服务把它接进 ExoPlayer 的音频链路） */
+    val spectrum = SpectrumProcessor()
+
     /** 正在显示的界面数（MainActivity onStart/onStop 维护） */
     @Volatile
     var visibleActivities = 0
@@ -111,6 +117,9 @@ class AppContainer(context: Context) {
     }
     val audioEffects = AudioEffects(settings)
     val lyrics = LyricsRepository(appContext, settings)
+
+    /** 歌词搜索（后台增量建索引） */
+    val lyricsSearch = LyricsSearch(LyricsIndexDao(database), lyrics, library.tracks, appScope)
 
     /** 音量均衡（响度归一），由播放服务绑定到播放器 */
     val loudness = LoudnessNormalizer(appContext, settings, appScope)

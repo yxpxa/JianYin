@@ -95,7 +95,7 @@ class AppSettings(context: Context) {
 
     private val _themeMode = MutableStateFlow(prefs.getInt(KEY_THEME_MODE, THEME_SYSTEM))
 
-    /** 主题：0 跟随系统，1 浅色，2 深色 */
+    /** 主题皮肤 id（见 AppTheme）：0 跟随系统，1 经典白，2 青夜，3 起为其他皮肤 */
     val themeMode: StateFlow<Int> = _themeMode.asStateFlow()
 
     fun setThemeMode(mode: Int) {

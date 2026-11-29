@@ -129,27 +129,9 @@ class LyricsRepository(
 
         val key = cacheKey(track)
 
-        // 0. 手动修改过的
-        val edited = File(downloadDir, "$key$EDITED_EXT")
-        if (edited.isFile) {
-            return@withContext remember(track, edited.readBytes(), LyricsSource.EDITED)
-        }
-
-        // 1–2. 本地
-        readSibling(track)?.let { return@withContext remember(track, it, LyricsSource.LOCAL_FILE) }
-        readFromFolder(track)?.let { return@withContext remember(track, it, LyricsSource.LYRICS_FOLDER) }
-
-        // 3. 以前下载过的
+        // 0–4. 本地能读到的
+        readLocal(track)?.let { return@withContext remember(track, it.bytes, it.source, it.provider) }
         val saved = File(downloadDir, "$key.lrc")
-        if (saved.isFile) {
-            val provider = File(downloadDir, "$key.src").takeIf { it.isFile }?.readText()?.trim()
-            return@withContext remember(track, saved.readBytes(), LyricsSource.DOWNLOADED, provider)
-        }
-
-        // 4. 歌曲文件内嵌的歌词
-        EmbeddedLyrics.read(context, track)?.let {
-            return@withContext remember(track, it.toByteArray(Charsets.UTF_8), LyricsSource.EMBEDDED)
-        }
 
         // 5. 在线搜索
         if (!allowOnline || !settings.onlineLyrics.value) {
@@ -199,6 +181,49 @@ class LyricsRepository(
         LyricsResult.NOT_FOUND.also { if (!networkError) cache.put(track.id, Entry(it)) }
     }
 
+    private class LocalLyrics(val bytes: ByteArray, val source: LyricsSource, val provider: String? = null)
+
+    /** 按优先级读取本地歌词（不联网、不用缓存） */
+    private fun readLocal(track: Track): LocalLyrics? {
+        val key = cacheKey(track)
+
+        // 0. 手动修改过的
+        val edited = File(downloadDir, "$key$EDITED_EXT")
+        if (edited.isFile) return LocalLyrics(edited.readBytes(), LyricsSource.EDITED)
+
+        // 1–2. 本地 .lrc
+        readSibling(track)?.let { return LocalLyrics(it, LyricsSource.LOCAL_FILE) }
+        readFromFolder(track)?.let { return LocalLyrics(it, LyricsSource.LYRICS_FOLDER) }
+
+        // 3. 以前下载过的
+        val saved = File(downloadDir, "$key.lrc")
+        if (saved.isFile) {
+            val provider = File(downloadDir, "$key.src").takeIf { it.isFile }?.readText()?.trim()
+            return LocalLyrics(saved.readBytes(), LyricsSource.DOWNLOADED, provider)
+        }
+
+        // 4. 歌曲文件内嵌的歌词
+        EmbeddedLyrics.read(context, track)?.let {
+            return LocalLyrics(it.toByteArray(Charsets.UTF_8), LyricsSource.EMBEDDED)
+        }
+        return null
+    }
+
+    /** 歌词搜索建索引用：只读本地，不写内存缓存（避免挤掉正在用的歌词） */
+    suspend fun readLocalForIndex(track: Track): Lyrics? = withContext(Dispatchers.IO) {
+        val local = runCatching { readLocal(track) }.getOrNull() ?: return@withContext null
+        val text = runCatching { LrcParser.decode(local.bytes) }.getOrNull() ?: return@withContext null
+        runCatching { LrcParser.parse(text) }.getOrNull()
+    }
+
+    /** 某首歌的歌词变了（加载到新歌词、修改、删除）时通知歌词搜索索引；null = 现在没有歌词或需要重读 */
+    @Volatile
+    var onLyricsChanged: ((Track, Lyrics?) -> Unit)? = null
+
+    /** 全部下载的歌词被清除时通知（歌词搜索索引要整体重建） */
+    @Volatile
+    var onAllCleared: (() -> Unit)? = null
+
     /**
      * 保存手动修改的歌词（改错别字等）。保存为单独的文件，优先级最高；
      * 不改动原来的歌词文件（本地 .lrc、内嵌歌词都不动），随时可以恢复。
@@ -231,6 +256,7 @@ class LyricsRepository(
     suspend fun removeEdited(track: Track): Unit = withContext(Dispatchers.IO) {
         File(downloadDir, "${cacheKey(track)}$EDITED_EXT").delete()
         cache.remove(track.id)
+        onLyricsChanged?.invoke(track, null)
     }
 
     /** 列出已下载/修改过的歌词，按歌曲匹配（找不到歌曲的也列出来，方便删除） */
@@ -278,6 +304,7 @@ class LyricsRepository(
         // 标记为"没找到"，避免马上又下载回同一份错误歌词（7 天后才会重新搜索）
         runCatching { File(downloadDir, "$key$NOT_FOUND_EXT").writeText(System.currentTimeMillis().toString()) }
         cache.put(track.id, Entry(LyricsResult.NOT_FOUND))
+        onLyricsChanged?.invoke(track, null)
     }
 
     /**
@@ -328,6 +355,7 @@ class LyricsRepository(
     suspend fun clearDownloaded(): Unit = withContext(Dispatchers.IO) {
         downloadDir.listFiles()?.forEach { it.delete() }
         cache.evictAll()
+        onAllCleared?.invoke()
     }
 
     /** 歌词文件夹变了，或者放了新的 .lrc：清空内存缓存重新找（已下载的保留） */
@@ -342,6 +370,7 @@ class LyricsRepository(
         val lyrics = text?.let { runCatching { LrcParser.parse(it) }.getOrNull() }
         val result = if (lyrics != null) LyricsResult(lyrics, source, provider, raw = text) else LyricsResult.NOT_FOUND
         cache.put(track.id, Entry(result))
+        if (lyrics != null) onLyricsChanged?.invoke(track, lyrics)
         return result
     }
 

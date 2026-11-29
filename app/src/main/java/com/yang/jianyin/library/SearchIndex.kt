@@ -6,7 +6,7 @@ import com.yang.jianyin.data.Track
 
 /**
  * 歌曲搜索：支持歌名、歌手、专辑、AI 标签的中文/英文关键字，
- * 以及拼音全拼（zhoujielun）和首字母（zjl）。
+ * 以及拼音全拼（zhoujielun）和首字母（zjl）；繁体、简体互相能搜到。
  * 拼音转换用系统自带的 ICU（Android 10+）；更早的系统只支持文字搜索。
  */
 class SearchIndex(tracks: List<Track>, tags: Map<Long, List<String>> = emptyMap()) {
@@ -28,14 +28,15 @@ class SearchIndex(tracks: List<Track>, tags: Map<Long, List<String>> = emptyMap(
         val tagText = tags[t.id]?.joinToString("").orEmpty()
         Entry(
             track = t,
-            text = (combined + tagText).lowercase().replace(" ", ""),
+            // 繁体歌名也能用简体搜到（反过来也行，关键字同样转简体）
+            text = ChineseText.toSimplified(combined + tagText).lowercase().replace(" ", ""),
             pinyin = full,
             initials = initials,
         )
     }
 
     fun search(query: String): List<Track> {
-        val q = query.trim().lowercase().replace(" ", "")
+        val q = ChineseText.toSimplified(query.trim()).lowercase().replace(" ", "")
         if (q.isEmpty()) return emptyList()
         val asciiOnly = q.all { it in 'a'..'z' || it in '0'..'9' }
         return entries.filter { e ->

@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.yang.jianyin.library.CoverCandidate
 import com.yang.jianyin.library.CoverEntry
+import com.yang.jianyin.lyrics.LyricsHit
 import com.yang.jianyin.lyrics.DownloadedLyrics
 import com.yang.jianyin.lyrics.Lyrics
 import com.yang.jianyin.library.DuplicateReport
@@ -86,6 +87,16 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val onlineArtwork: StateFlow<Boolean> = settings.onlineArtwork
     val loudnessNormalize: StateFlow<Boolean> = settings.loudnessNormalize
     val headsetAutoplay: StateFlow<Boolean> = settings.headsetAutoplay
+
+    /** 歌词搜索 */
+    val lyricsIndexProgress get() = c.lyricsSearch.progress
+    val lyricsIndexVersion get() = c.lyricsSearch.version
+
+    suspend fun searchLyrics(query: String): List<LyricsHit> =
+        c.lyricsSearch.search(query, library.tracks.value.associateBy { it.id }) // 不含隐藏歌单里的歌
+
+    /** 播放键里跳动频谱条的数据 */
+    val spectrum get() = c.spectrum
 
     // ---- 文件夹 ----
     val excludedFolders: StateFlow<Set<String>> = settings.excludedFolders
@@ -203,6 +214,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch {
             scanAndRemember()
             c.lyrics.invalidate() // 顺便刷新歌词（可能新放了 .lrc 文件）
+            c.lyricsSearch.refreshAll()
         }
     }
 
@@ -216,6 +228,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
             MediaScan.scanFolder(c.appContext, folder.path)
             scanAndRemember()
             c.lyrics.invalidate()
+            c.lyricsSearch.refreshAll()
             // 用下面这条针对文件夹的提示代替整库扫描的提示；扫描失败时保留失败提示
             if (library.scanState.value is ScanState.Done) library.consumeScanState() else return@launch
             val after = library.browsableTracks.value.count { Folders.parentOf(it) == folder.path }
@@ -801,6 +814,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     fun setLyricsFolder(uri: String?) {
         settings.setLyricsTreeUri(uri)
         c.lyrics.invalidate()
+        c.lyricsSearch.refreshAll()
     }
 
     // ---------------- 修改歌曲信息 ----------------
@@ -840,6 +854,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     private suspend fun afterTrackInfoChanged(trackId: Long, track: Track?) {
         c.lyrics.invalidate() // 歌词按新的歌名歌手重新查找
+        c.lyricsSearch.refresh(trackId)
         ArtworkLoader.invalidateTrack(trackId) // 封面按新的歌名歌手重新查找
         runCatching { c.ai.forgetIntro(trackId) }
         if (track != null) player.updateTrack(track)

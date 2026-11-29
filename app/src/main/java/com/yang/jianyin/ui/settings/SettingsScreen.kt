@@ -5,18 +5,12 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
+import androidx.compose.material3.ColorScheme
+import com.yang.jianyin.ui.theme.AppTheme
 import androidx.compose.material3.OutlinedTextField
 import com.yang.jianyin.ai.DeepSeekClient
 import kotlinx.coroutines.launch
@@ -194,6 +194,7 @@ fun SettingsScreen(
     var podcastCache by remember { mutableStateOf(Triple(0, 0L, 0)) }
     LaunchedEffect(podcastConfig.enabled) { podcastCache = vm.podcastCacheInfo() }
     val themeMode by vm.themeMode.collectAsStateWithLifecycle()
+    var showThemePicker by remember { mutableStateOf(false) }
     val treeUri by vm.lyricsTreeUri.collectAsStateWithLifecycle()
     val autoShowLyrics by vm.autoShowLyrics.collectAsStateWithLifecycle()
     val sleepState by vm.sleepTimerState.collectAsStateWithLifecycle()
@@ -248,29 +249,11 @@ fun SettingsScreen(
         ) {
             // ---------------- 外观 ----------------
             SectionTitle("外观")
-            // 浅色 / 深色：太阳 ↔ 月亮切换（以前选过"跟随系统"的，按系统当前的颜色显示）
-            val systemDark = isSystemInDarkTheme()
-            val isDark = themeMode == AppSettings.THEME_DARK || (themeMode == AppSettings.THEME_SYSTEM && systemDark)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        vm.setThemeMode(if (isDark) AppSettings.THEME_LIGHT else AppSettings.THEME_DARK)
-                    }
-                    .padding(horizontal = 16.dp)
-                    .height(60.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (isDark) "深色模式" else "浅色模式",
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                DayNightToggle(
-                    dark = isDark,
-                    onToggle = { vm.setThemeMode(if (it) AppSettings.THEME_DARK else AppSettings.THEME_LIGHT) },
-                )
-            }
+            SettingItem(
+                title = "主题",
+                value = AppTheme.fromId(themeMode).label,
+                onClick = { showThemePicker = true },
+            )
             SettingSwitch(
                 title = "在线下载封面",
                 checked = onlineArtwork,
@@ -438,6 +421,13 @@ fun SettingsScreen(
         }
     }
 
+    if (showThemePicker) {
+        ThemeDialog(
+            current = AppTheme.fromId(themeMode),
+            onPick = { vm.setThemeMode(it.id) },
+            onDismiss = { showThemePicker = false },
+        )
+    }
     if (showExcluded) {
         ExcludedFoldersDialog(
             folders = excludedFolders,
@@ -1061,67 +1051,106 @@ private fun SettingSwitch(title: String, checked: Boolean, onCheckedChange: (Boo
     }
 }
 
-/**
- * 白天/夜晚切换：胶囊形开关，左边太阳、右边月亮，圆形滑块滑到当前模式上。
- */
+/** 主题（皮肤）：每个主题画一个小预览（背景、卡片、主色），点一下立即换上 */
 @Composable
-private fun DayNightToggle(dark: Boolean, onToggle: (Boolean) -> Unit) {
-    val width = 76.dp
-    val height = 38.dp
-    val knob = 30.dp
-    val inset = (height - knob) / 2
-    val knobOffset by animateDpAsState(
-        targetValue = if (dark) width - knob - inset else inset,
-        animationSpec = tween(300),
-        label = "dayNightKnob",
+private fun ThemeDialog(current: AppTheme, onPick: (AppTheme) -> Unit, onDismiss: () -> Unit) {
+    val systemDark = isSystemInDarkTheme()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("主题") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                AppTheme.entries.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { theme ->
+                            ThemeSwatch(
+                                theme = theme,
+                                colors = theme.colors(systemDark),
+                                selected = theme == current,
+                                onClick = { onPick(theme) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
-    val trackColor by animateColorAsState(
-        targetValue = if (dark) Color(0xFF2B3A55) else Color(0xFFFFE7A3),
-        animationSpec = tween(300),
-        label = "dayNightTrack",
-    )
-    Box(
-        modifier = Modifier
-            .size(width, height)
-            .clip(CircleShape)
-            .background(trackColor)
-            .clickable { onToggle(!dark) },
+}
+
+@Composable
+private fun ThemeSwatch(
+    theme: AppTheme,
+    colors: ColorScheme,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 底下的两个小图标
-        Icon(
-            painterResource(R.drawable.ic_sun),
-            contentDescription = null,
-            tint = Color(0xFFE59B00).copy(alpha = 0.6f),
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 10.dp)
-                .size(18.dp),
-        )
-        Icon(
-            painterResource(R.drawable.ic_moon),
-            contentDescription = null,
-            tint = Color(0xFFCFD8F0).copy(alpha = 0.6f),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 10.dp)
-                .size(18.dp),
-        )
-        // 滑块：当前模式的图标
         Box(
             modifier = Modifier
-                .offset(x = knobOffset, y = inset)
-                .size(knob)
-                .shadow(2.dp, CircleShape)
-                .background(if (dark) Color(0xFF101828) else Color.White, CircleShape),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .height(64.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.background)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    shape = RoundedCornerShape(10.dp),
+                ),
         ) {
-            Icon(
-                painterResource(if (dark) R.drawable.ic_moon else R.drawable.ic_sun),
-                contentDescription = if (dark) "深色" else "浅色",
-                tint = if (dark) Color(0xFFFFD54F) else Color(0xFFF5A300),
-                modifier = Modifier.size(20.dp),
+            // 一张"卡片"和一个主色圆点：大致看出这个主题的样子
+            Box(
+                Modifier
+                    .padding(start = 8.dp, top = 10.dp, end = 8.dp)
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(colors.surfaceContainerHigh),
             )
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 8.dp, bottom = 9.dp)
+                    .size(width = 28.dp, height = 6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(colors.onSurfaceVariant.copy(alpha = 0.5f)),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 8.dp, bottom = 6.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(colors.primary),
+            )
+            if (theme == AppTheme.SYSTEM) {
+                // 跟随系统：右上角半边深色示意
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(width = 22.dp, height = 64.dp)
+                        .background(AppTheme.TEAL_NIGHT.colors(true).background),
+                )
+            }
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            theme.label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
     }
 }
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,6 +59,10 @@ fun TrackList(
     extraMenuItems: (@Composable ColumnScope.(track: Track, close: () -> Unit) -> Unit)? = null,
     /** 这个列表是什么（播放页顶部、通知栏显示"正在播放：xx"；歌单可指定均衡器） */
     source: QueueSource? = null,
+    /** 某些歌下面多显示一行（歌曲 id → 文字），如歌词搜索命中的那句 */
+    extraLines: Map<Long, String> = emptyMap(),
+    /** 在某首歌上方插入一个小标题（歌曲 id → 标题），用来把列表分成几段 */
+    labelsBefore: Map<Long, String> = emptyMap(),
 ) {
     val playerState by vm.playerState.collectAsStateWithLifecycle()
     val favorites by vm.favoriteIds.collectAsStateWithLifecycle()
@@ -99,81 +104,92 @@ fun TrackList(
         header?.invoke(this)
         items(tracks, key = { it.id }) { track ->
             val isFavorite = track.id in favorites
-            TrackRow(
-                track = track,
-                isCurrent = track.id == playerState.currentTrackId,
-                isFavorite = isFavorite,
-                onClick = { vm.play(track, tracks, source) },
-            ) { close ->
-                DropdownMenuItem(
-                    text = { Text(if (isFavorite) "取消喜欢" else "加入我喜欢") },
-                    onClick = {
-                        close()
-                        vm.toggleFavorite(track.id)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("下一首播放") },
-                    onClick = {
-                        close()
-                        vm.playNext(track)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("添加到播放队列") },
-                    onClick = {
-                        close()
-                        vm.addToQueue(track)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("添加到歌单…") },
-                    onClick = {
-                        close()
-                        addTarget = listOf(track.id)
-                    },
-                )
-                extraMenuItems?.invoke(this, track, close)
-                if (aiConfig.enabled) {
+            Column {
+                labelsBefore[track.id]?.let { label ->
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                    )
+                }
+                TrackRow(
+                    track = track,
+                    isCurrent = track.id == playerState.currentTrackId,
+                    isFavorite = isFavorite,
+                    onClick = { vm.play(track, tracks, source) },
+                    extraLine = extraLines[track.id],
+                ) { close ->
                     DropdownMenuItem(
-                        text = { Text("AI 介绍") },
+                        text = { Text(if (isFavorite) "取消喜欢" else "加入我喜欢") },
                         onClick = {
                             close()
-                            introFor = track
+                            vm.toggleFavorite(track.id)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("下一首播放") },
+                        onClick = {
+                            close()
+                            vm.playNext(track)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("添加到播放队列") },
+                        onClick = {
+                            close()
+                            vm.addToQueue(track)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("添加到歌单…") },
+                        onClick = {
+                            close()
+                            addTarget = listOf(track.id)
+                        },
+                    )
+                    extraMenuItems?.invoke(this, track, close)
+                    if (aiConfig.enabled) {
+                        DropdownMenuItem(
+                            text = { Text("AI 介绍") },
+                            onClick = {
+                                close()
+                                introFor = track
+                            },
+                        )
+                    }
+                    if (podcastConfig.enabled) {
+                        val muted = track.id in podcastMuted
+                        DropdownMenuItem(
+                            text = { Text(if (muted) "恢复 $PODCAST_NAME" else "不播 $PODCAST_NAME") },
+                            onClick = {
+                                close()
+                                vm.setPodcastMuted(track, !muted)
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("均衡器…") },
+                        onClick = {
+                            close()
+                            eqFor = track
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("编辑歌曲信息") },
+                        onClick = {
+                            close()
+                            editFor = track
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("歌曲详情") },
+                        onClick = {
+                            close()
+                            detailsFor = track
                         },
                     )
                 }
-                if (podcastConfig.enabled) {
-                    val muted = track.id in podcastMuted
-                    DropdownMenuItem(
-                        text = { Text(if (muted) "恢复 $PODCAST_NAME" else "不播 $PODCAST_NAME") },
-                        onClick = {
-                            close()
-                            vm.setPodcastMuted(track, !muted)
-                        },
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("均衡器…") },
-                    onClick = {
-                        close()
-                        eqFor = track
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("编辑歌曲信息") },
-                    onClick = {
-                        close()
-                        editFor = track
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("歌曲详情") },
-                    onClick = {
-                        close()
-                        detailsFor = track
-                    },
-                )
             }
         }
     }

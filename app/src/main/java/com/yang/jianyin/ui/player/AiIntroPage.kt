@@ -3,14 +3,12 @@ package com.yang.jianyin.ui.player
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -19,7 +17,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +30,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import com.yang.jianyin.R
 import com.yang.jianyin.ai.AiIntro
 import com.yang.jianyin.data.Track
@@ -42,7 +41,7 @@ import com.yang.jianyin.ui.MainViewModel
  * 播放页第三页：AI 介绍（歌曲 / 歌手 / 专辑）。
  * - 生成过的直接显示（保存在本地，切歌回来、重开 App 都不用再生成）
  * - 没生成过的显示"生成 AI 介绍"按钮，点了才联网
- * - 底部"重新生成"
+ * - 重新生成在播放页 ⋮ 菜单里（有介绍时菜单项显示为"重新生成 AI 介绍"）
  */
 @Composable
 fun AiIntroPage(
@@ -50,9 +49,11 @@ fun AiIntroPage(
     vm: MainViewModel,
     /** AI 已开启并填了 Key */
     aiReady: Boolean,
-    /** ⋮ 菜单 → AI 介绍：如果还没有介绍就生成；处理后调用 onGenerateHandled 清掉 */
+    /** ⋮ 菜单 → AI 介绍：没有介绍就生成，已有介绍就重新生成；处理后调用 onGenerateHandled 清掉 */
     generateRequested: Boolean,
     onGenerateHandled: () -> Unit,
+    /** 这首歌现在有没有介绍（菜单据此显示"AI 介绍"或"重新生成 AI 介绍"） */
+    onIntroAvailable: (Boolean) -> Unit,
     onOpenAiSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -68,10 +69,13 @@ fun AiIntroPage(
         intro = track?.let { vm.cachedAiIntro(it.id) }
         checked = true
     }
-    // ⋮ 菜单 → AI 介绍：没有就生成
+    LaunchedEffect(intro, checked) { onIntroAvailable(checked && intro != null) }
+    // ⋮ 菜单 → AI 介绍：没有就生成，有了就重新生成
     LaunchedEffect(generateRequested, checked) {
         if (!generateRequested || !checked) return@LaunchedEffect
-        if (intro == null && !loading && aiReady && request == 0) request = 1
+        if (!loading && aiReady) {
+            request = if (intro == null && request == 0) 1 else maxOf(request, 1) + 1
+        }
         onGenerateHandled()
     }
     LaunchedEffect(track?.id, request) {
@@ -101,39 +105,27 @@ fun AiIntroPage(
                 Text("AI 正在写介绍…", style = MaterialTheme.typography.bodyMedium)
             }
 
-            current != null -> Column(Modifier.fillMaxSize()) {
-                SelectionContainer(Modifier.weight(1f)) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(vertical = 12.dp),
-                    ) {
-                        Section("歌曲", current.song)
-                        Section("歌手 · ${track.displayArtist}", current.artist)
-                        Section("专辑" + (track.album?.let { " · $it" } ?: ""), current.album)
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+            current != null -> SelectionContainer(Modifier.fillMaxSize()) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp),
                 ) {
+                    error?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Section("歌曲", current.song)
+                    Section("歌手 · ${track.displayArtist}", current.artist)
+                    Section("专辑" + (track.album?.let { " · $it" } ?: ""), current.album)
+                    // 和正文隔一行，跟着一起滚动
                     Text(
                         "AI 生成，仅供参考",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
                     )
-                    if (aiReady) {
-                        TextButton(onClick = { request = if (request < 1) 2 else request + 1 }) {
-                            Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("重新生成")
-                        }
-                    }
-                }
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
 
@@ -178,16 +170,21 @@ fun AiIntroPage(
     }
 }
 
+/** 一段介绍：小标题 + 正文。正文和歌词一样 16sp，1.5 倍行距 */
 @Composable
 private fun Section(title: String, body: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.primary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
     Spacer(Modifier.height(4.dp))
-    Text(body, style = MaterialTheme.typography.bodyMedium)
+    Text(
+        body,
+        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 24.sp),
+    )
     Spacer(Modifier.height(16.dp))
 }

@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.yang.jianyin.ai.AiIntro
 import com.yang.jianyin.data.Track
 import com.yang.jianyin.ui.MainViewModel
@@ -105,6 +106,6 @@ private fun IntroSection(title: String, body: String) {
         overflow = TextOverflow.Ellipsis,
     )
     Spacer(Modifier.height(4.dp))
-    Text(body, style = MaterialTheme.typography.bodyMedium)
+    Text(body, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp))
     Spacer(Modifier.height(14.dp))
 }

@@ -54,6 +54,9 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,6 +75,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yang.jianyin.R
 import com.yang.jianyin.ai.PODCAST_NAME
@@ -103,6 +108,7 @@ fun NowPlayingScreen(
     onOpenPlaylist: (Long) -> Unit = {},
 ) {
     val state by vm.playerState.collectAsStateWithLifecycle()
+    val noAnimations = animationsDisabled()
     val favorites by vm.favoriteIds.collectAsStateWithLifecycle()
     val sleepState by vm.sleepTimerState.collectAsStateWithLifecycle()
     val autoShowLyrics by vm.autoShowLyrics.collectAsStateWithLifecycle()
@@ -117,6 +123,11 @@ fun NowPlayingScreen(
     var showQueue by remember { mutableStateOf(false) }
     // ⋮ 菜单 → AI 介绍：第三页收到后如果还没有介绍就生成，然后清掉
     var introRequested by remember { mutableStateOf(false) }
+    // 当前歌已有 AI 介绍时，菜单项改为"重新生成 AI 介绍"
+    var introExists by remember(state.currentTrackId) { mutableStateOf(false) }
+    LaunchedEffect(state.currentTrackId) {
+        introExists = state.currentTrackId?.let { runCatching { vm.cachedAiIntro(it) }.getOrNull() } != null
+    }
     var showTagEditor by remember { mutableStateOf(false) }
     val allTags by vm.aiTags.collectAsStateWithLifecycle()
     val taggingIds by vm.aiTaggingIds.collectAsStateWithLifecycle()
@@ -315,8 +326,13 @@ fun NowPlayingScreen(
                         }
                         if (aiConfig.enabled) {
                             DropdownMenuItem(
-                                text = { Text("AI 介绍") },
-                                leadingIcon = { Icon(painterResource(R.drawable.ic_ai), contentDescription = null) },
+                                text = { Text(if (introExists && aiConfig.ready) "重新生成 AI 介绍" else "AI 介绍") },
+                                leadingIcon = {
+                                    Icon(
+                                        painterResource(if (introExists && aiConfig.ready) R.drawable.ic_refresh else R.drawable.ic_ai),
+                                        contentDescription = null,
+                                    )
+                                },
                                 onClick = {
                                     menuOpen = false
                                     introRequested = true
@@ -483,6 +499,7 @@ fun NowPlayingScreen(
                         aiReady = aiConfig.ready,
                         generateRequested = introRequested,
                         onGenerateHandled = { introRequested = false },
+                        onIntroAvailable = { introExists = it },
                         onOpenAiSettings = onOpenLyricsSettings,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
@@ -640,16 +657,39 @@ fun NowPlayingScreen(
                         modifier = Modifier.size(40.dp),
                     )
                 }
+                // 深色主题用深色底 + 主题色图案，避免一个亮白的大圆刺眼；浅色主题保持实心主题色
+                val scheme = MaterialTheme.colorScheme
+                val darkScheme = scheme.background.luminance() < 0.5f
+                val playColors = if (darkScheme) {
+                    IconButtonDefaults.filledIconButtonColors(
+                        containerColor = scheme.primaryContainer,
+                        contentColor = scheme.primary,
+                    )
+                } else {
+                    IconButtonDefaults.filledIconButtonColors()
+                }
                 FilledIconButton(
                     onClick = vm::togglePlay,
-                    modifier = Modifier.size(76.dp),
+                    modifier = Modifier
+                        .size(66.dp)
+                        .semantics { contentDescription = if (state.isPlaying) "暂停" else "播放" },
                     shape = CircleShape,
+                    colors = playColors,
                 ) {
-                    Icon(
-                        painter = painterResource(if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                        contentDescription = if (state.isPlaying) "暂停" else "播放",
-                        modifier = Modifier.size(42.dp),
-                    )
+                    if (state.isPlaying && !noAnimations) {
+                        // 播放中：中央是随音乐跳动的频谱条，点一下暂停
+                        SpectrumBars(
+                            spectrum = vm.spectrum,
+                            color = LocalContentColor.current,
+                            modifier = Modifier.size(width = 32.dp, height = 30.dp),
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(if (state.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                            contentDescription = null,
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
                 }
                 IconButton(onClick = vm::next, modifier = Modifier.size(60.dp)) {
                     Icon(

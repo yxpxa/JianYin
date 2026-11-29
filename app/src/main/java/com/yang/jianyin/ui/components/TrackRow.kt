@@ -40,6 +40,8 @@ fun TrackRow(
     isCurrent: Boolean,
     isFavorite: Boolean,
     onClick: () -> Unit,
+    /** 第三行（如歌词搜索命中的那句），用主题色显示 */
+    extraLine: String? = null,
     menuContent: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -68,6 +70,16 @@ fun TrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (extraLine != null) {
+                Text(
+                    text = "“$extraLine”",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
         }
         if (isFavorite) {
             Icon(

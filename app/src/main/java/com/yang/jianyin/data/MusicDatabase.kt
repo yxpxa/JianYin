@@ -143,6 +143,21 @@ class MusicDatabase(context: Context) :
                 db.execSQL("UPDATE playlists SET sort_order = id")
             }
 
+            // v8 —— 1.1.0：歌词搜索索引（只收录本地能读到的歌词：.lrc、歌词文件夹、已下载、内嵌）
+            8 -> {
+                db.execSQL(
+                    """
+                    CREATE TABLE lyrics_index (
+                        track_id  INTEGER PRIMARY KEY NOT NULL,
+                        path      TEXT    NOT NULL,
+                        stamp     INTEGER NOT NULL,  -- 收录时歌曲文件的修改时间，变了就重新读
+                        text_norm TEXT    NOT NULL,  -- 规范化后的全文（简体、小写、无标点空格）
+                        lines     TEXT    NOT NULL   -- 原始歌词行，换行分隔；空 = 没有歌词
+                    )
+                    """.trimIndent(),
+                )
+            }
+
             // v5 —— 0.6.1：用户手动修改的歌曲信息（按文件路径记录；不改动音乐文件本身）
             5 -> {
                 db.execSQL(
@@ -162,6 +177,6 @@ class MusicDatabase(context: Context) :
 
     companion object {
         private const val NAME = "jianyin.db"
-        const val VERSION = 7
+        const val VERSION = 8
     }
 }

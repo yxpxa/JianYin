@@ -17,9 +17,9 @@ app/src/main/java/com/yang/jianyin/
 ├── JianYinApp.kt          应用入口 + 全局对象（AppContainer）
 ├── MainActivity.kt        唯一的 Activity，承载 Compose 界面
 ├── data/                  数据层：歌曲、歌单/收藏/历史（SQLite）、设置
-├── library/               音乐库：MediaStore 扫描、过滤、乱码修复、拼音搜索
+├── library/               音乐库：MediaStore 扫描、过滤、乱码修复、拼音搜索、繁简转换
 ├── ai/                    AI：DeepSeek 接口、Key 加密、打标签/生成歌单/介绍
-├── lyrics/                歌词：.lrc 解析、本地查找、在线搜索（千古八方 / LRCLIB）与缓存
+├── lyrics/                歌词：.lrc 解析、本地查找、在线搜索（千古八方 / LRCLIB）与缓存、歌词搜索索引
 ├── playback/              播放：后台服务、播放连接、播放模式、睡眠定时、均衡器
 ├── ui/                    界面：AppRoot（页面栈）、MainViewModel、各页面与组件
 └── util/                  工具函数
@@ -29,6 +29,7 @@ app/src/main/java/com/yang/jianyin/
 
 | 版本 | 重点 |
 |---|---|
+| 1.1 | 播放键频谱动画、九款主题皮肤、歌词搜索（繁简互通）、AI 介绍页排版 |
 | 1.0 | 第一个正式版：文件夹重新扫描、歌单拖动排序、睡眠定时后自动退出、关于页 GitHub 地址 |
 | 0.9 | 文件夹浏览、记住播放队列、ReplayGain、歌单播放与同步、左右滑动切换标签、用户协议与隐私政策 |
 | 0.8 | 三级均衡器、播放队列、AI 播客节目风格、更多语音服务 |
