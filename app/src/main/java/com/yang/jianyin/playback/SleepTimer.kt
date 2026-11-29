@@ -36,8 +36,14 @@ class SleepTimer(
 
     private var job: Job? = null
 
+    /** 定时到点、已经停止播放时回调（用来安排自动退出） */
+    var onFinished: (() -> Unit)? = null
+
     init {
-        player.onStoppedAfterCurrent = { _state.value = SleepTimerState() }
+        player.onStoppedAfterCurrent = {
+            _state.value = SleepTimerState()
+            onFinished?.invoke()
+        }
     }
 
     /** [minutes] 分钟后停止播放 */
@@ -49,6 +55,7 @@ class SleepTimer(
             delay((totalMs - FADE_MS).coerceAtLeast(0L))
             player.fadeOutAndPause(FADE_MS)
             _state.value = SleepTimerState()
+            onFinished?.invoke()
         }
     }
 

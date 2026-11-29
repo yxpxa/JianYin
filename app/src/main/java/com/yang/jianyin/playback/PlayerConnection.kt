@@ -155,6 +155,15 @@ class PlayerConnection(private val context: Context) {
         )
     }
 
+    /** 断开和播放服务的连接（自动退出时用，没有连接后服务才能被系统销毁） */
+    fun disconnect() {
+        controller?.removeListener(listener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        controller = null
+        pending.clear()
+    }
+
     private fun withController(block: (MediaController) -> Unit) {
         val c = controller
         if (c != null) {

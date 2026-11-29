@@ -25,6 +25,8 @@ import com.yang.jianyin.JianYinApp
 import com.yang.jianyin.MainActivity
 import com.yang.jianyin.R
 import com.yang.jianyin.data.Track
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * 后台播放服务。
@@ -94,8 +96,17 @@ class PlaybackService : MediaSessionService() {
             loudness = container.loudness,
             tracks = { container.library.allTracks.value },
             scope = container.appScope,
+            stopAfterCurrentPending = { container.player.stopAfterCurrent },
         ).also { it.start() }
 
+        container.podcastActive = { podcastHost?.isActive == true }
+        container.stopPodcastForSleep = { podcastHost?.stopForSleep() }
+        // 睡眠定时结束后自动退出：停止播放并结束服务（通知栏随之消失）
+        exitJob = container.appScope.launch {
+            container.autoExit.exitRequests.collect {
+                pauseAllPlayersAndStopSelf()
+            }
+        }
         registerHeadsetAutoplay(player)
 
         mediaSession = MediaSession.Builder(this, player)
@@ -116,10 +127,16 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private var exitJob: Job? = null
+
     override fun onDestroy() {
+        exitJob?.cancel()
+        exitJob = null
         headsetCallback?.let { cb -> runCatching { (getSystemService(AUDIO_SERVICE) as AudioManager).unregisterAudioDeviceCallback(cb) } }
         headsetCallback = null
         container.servicePlayer = null
+        container.podcastActive = { false }
+        container.stopPodcastForSleep = {}
         podcastHost?.release()
         podcastHost = null
         mediaSession?.run {

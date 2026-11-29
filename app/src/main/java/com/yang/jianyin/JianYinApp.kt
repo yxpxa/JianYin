@@ -28,6 +28,7 @@ import com.yang.jianyin.lyrics.LyricsRepository
 import com.yang.jianyin.ui.components.ArtworkLoader
 import com.yang.jianyin.playback.AudioEffects
 import com.yang.jianyin.playback.PlayerConnection
+import com.yang.jianyin.playback.AutoExit
 import com.yang.jianyin.playback.SleepTimer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,40 @@ class AppContainer(context: Context) {
     /** 播放服务里的播放器（同一进程；服务没运行时为 null）。随机模式"下一首播放"要直接改随机顺序 */
     var servicePlayer: androidx.media3.exoplayer.ExoPlayer? = null
     val sleepTimer = SleepTimer(player, appScope)
+
+    /** 正在显示的界面数（MainActivity onStart/onStop 维护） */
+    @Volatile
+    var visibleActivities = 0
+
+    /** 播放服务设置：AI 播客是否在进行（先播客后音乐时音乐是暂停的，不能当成"没在播放"） */
+    @Volatile
+    var podcastActive: () -> Boolean = { false }
+
+    /** 播放服务设置：睡眠定时停止时停掉正在说的 AI 播客（否则主播说完会把音乐恢复起来） */
+    @Volatile
+    var stopPodcastForSleep: () -> Unit = {}
+
+    /** 睡眠定时结束 5 分钟后没再使用就退出，不常驻后台 */
+    val autoExit = AutoExit(
+        scope = appScope,
+        isPlaying = { servicePlayer?.isPlaying == true },
+        isPodcastActive = { podcastActive() },
+        isUiVisible = { visibleActivities > 0 },
+        saveState = {
+            servicePlayer?.let { p ->
+                p.currentMediaItem?.mediaId?.toLongOrNull()?.let { id -> settings.saveLastPlayed(id, p.currentPosition) }
+            }
+            settings.flush()
+        },
+    ).also { exit ->
+        sleepTimer.onFinished = {
+            stopPodcastForSleep()
+            exit.arm()
+        }
+        // 重新播放了就取消
+        appScope.launch { player.state.collect { if (it.isPlaying) exit.disarm() } }
+        appScope.launch { exit.exitRequests.collect { player.disconnect() } }
+    }
     val audioEffects = AudioEffects(settings)
     val lyrics = LyricsRepository(appContext, settings)
 

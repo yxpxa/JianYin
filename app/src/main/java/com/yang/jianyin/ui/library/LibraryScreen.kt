@@ -3,6 +3,18 @@ package com.yang.jianyin.ui.library
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import com.yang.jianyin.ui.components.DragDropState
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.pager.rememberPagerState
@@ -352,7 +364,58 @@ private fun PlaylistsTab(
     var eqFor by remember { mutableStateOf<PlaylistSummary?>(null) }
     var deleting by remember { mutableStateOf<PlaylistSummary?>(null) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+    // 长按歌单拖动排序：拖动时改本地列表，松手后保存
+    val ordered = remember { mutableStateListOf<PlaylistSummary>().apply { addAll(playlists) } }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    var moved by remember { mutableStateOf(false) }
+    val dragState = remember(listState) {
+        // 第 0 项是"新建歌单"那一行，歌单从第 1 项开始；只有歌单（key 是 id）能拖动
+        DragDropState(listState, canMove = { it.key is Long }) { from, to ->
+            val a = from - 1
+            val b = to - 1
+            if (a in ordered.indices && b in ordered.indices) {
+                ordered.add(b, ordered.removeAt(a))
+                moved = true
+            }
+        }
+    }
+    LaunchedEffect(playlists) {
+        if (dragState.draggingItemIndex == null) {
+            ordered.clear()
+            ordered.addAll(playlists)
+        }
+    }
+    fun endDrag() {
+        dragState.onDragInterrupted()
+        if (moved) {
+            moved = false
+            vm.reorderPlaylists(ordered.map { it.id })
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(dragState) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { offset ->
+                        if (dragState.onDragStart(offset)) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (dragState.draggingItemIndex == null) return@detectDragGesturesAfterLongPress
+                        change.consume()
+                        val overscroll = dragState.onDrag(dragAmount.y)
+                        if (overscroll != 0f) scope.launch { listState.scrollBy(overscroll) }
+                    },
+                    onDragEnd = { endDrag() },
+                    onDragCancel = { endDrag() },
+                )
+            },
+        contentPadding = padding,
+    ) {
         item(key = "new_playlist") {
             // 新建歌单 | 自动歌单（AI）并排放一行
             Row(
@@ -377,8 +440,18 @@ private fun PlaylistsTab(
                 }
             }
         }
-        items(playlists, key = { it.id }) { p ->
+        itemsIndexed(ordered, key = { _, p -> p.id }) { index, p ->
+            val dragging = index + 1 == dragState.draggingItemIndex
             PlaylistRow(
+                modifier = if (dragging) {
+                    Modifier
+                        .zIndex(1f)
+                        .graphicsLayer { translationY = dragState.draggingItemOffset }
+                        .shadow(8.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                } else {
+                    Modifier.animateItem()
+                },
                 playlist = p,
                 onClick = { onOpenPlaylist(p.id) },
                 onPlay = { vm.playPlaylist(p.id, p.name) },
@@ -447,6 +520,7 @@ private fun PlaylistsTab(
 @Composable
 private fun PlaylistRow(
     playlist: PlaylistSummary,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onPlay: () -> Unit,
     onRename: () -> Unit,
@@ -456,7 +530,7 @@ private fun PlaylistRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
@@ -561,13 +635,19 @@ private fun FoldersTab(vm: MainViewModel, padding: PaddingValues, active: Boolea
                 folder = folder,
                 onClick = { openPath = folder.path },
                 onToggleExcluded = { vm.setFolderExcluded(folder, !folder.excluded) },
+                onRescan = { vm.rescanFolder(folder) },
             )
         }
     }
 }
 
 @Composable
-private fun FolderRow(folder: MusicFolder, onClick: () -> Unit, onToggleExcluded: () -> Unit) {
+private fun FolderRow(
+    folder: MusicFolder,
+    onClick: () -> Unit,
+    onToggleExcluded: () -> Unit,
+    onRescan: () -> Unit,
+) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -615,6 +695,13 @@ private fun FolderRow(folder: MusicFolder, onClick: () -> Unit, onToggleExcluded
                 )
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                // 排除的文件夹不在曲库里显示，不需要重新扫描
+                if (!folder.excluded) {
+                    DropdownMenuItem(
+                        text = { Text("重新扫描") },
+                        onClick = { menuOpen = false; onRescan() },
+                    )
+                }
                 DropdownMenuItem(
                     text = {
                         Text(

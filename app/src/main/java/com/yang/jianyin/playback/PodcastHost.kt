@@ -44,6 +44,8 @@ class PodcastHost(
     private val loudness: LoudnessNormalizer,
     private val tracks: () -> List<Track>,
     private val scope: CoroutineScope,
+    /** 睡眠定时"播完本首停止"正在等这首播完：自动切到下一首时不插播 */
+    private val stopAfterCurrentPending: () -> Boolean = { false },
 ) {
     private val voice: ExoPlayer = ExoPlayer.Builder(context)
         .setAudioAttributes(
@@ -91,6 +93,11 @@ class PodcastHost(
     private val mainListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return // 单曲循环不重复讲
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && stopAfterCurrentPending()) {
+                // 睡眠定时要在这里停：不能插播，更不能在主播说完后把音乐恢复起来
+                stopForSleep()
+                return
+            }
             onTrackStart(mediaItem?.mediaId?.toLongOrNull())
         }
 
@@ -146,6 +153,18 @@ class PodcastHost(
                 }
             }
         }
+    }
+
+    /**
+     * 睡眠定时停止播放：停掉主播，不恢复音乐。
+     * 这首记为"已决定"，之后用户手动接着播也不再插播。
+     */
+    fun stopForSleep() {
+        waitJob?.cancel()
+        prefetchJob?.cancel()
+        heldByUs = false
+        finish()
+        decidedFor = currentId()
     }
 
     fun release() {

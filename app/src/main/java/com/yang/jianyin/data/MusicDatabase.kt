@@ -137,6 +137,12 @@ class MusicDatabase(context: Context) :
                 db.execSQL("ALTER TABLE playlists ADD COLUMN hide_in_library INTEGER NOT NULL DEFAULT 0")
             }
 
+            // v7 —— 1.0.0：歌单列表可以长按拖动排序；原来按创建先后排，id 就是创建顺序
+            7 -> {
+                db.execSQL("ALTER TABLE playlists ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE playlists SET sort_order = id")
+            }
+
             // v5 —— 0.6.1：用户手动修改的歌曲信息（按文件路径记录；不改动音乐文件本身）
             5 -> {
                 db.execSQL(
@@ -156,6 +162,6 @@ class MusicDatabase(context: Context) :
 
     companion object {
         private const val NAME = "jianyin.db"
-        const val VERSION = 6
+        const val VERSION = 7
     }
 }

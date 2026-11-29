@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListItemInfo
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
@@ -20,16 +18,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,6 +34,7 @@ import androidx.compose.ui.zIndex
 import com.yang.jianyin.R
 import com.yang.jianyin.data.Track
 import com.yang.jianyin.ui.components.AlbumArt
+import com.yang.jianyin.ui.components.DragDropState
 import kotlinx.coroutines.launch
 
 /**
@@ -130,69 +124,6 @@ fun ReorderableTrackList(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * 拖动状态（参考 Compose 官方 LazyColumn 拖放示例）。
- * 记录手指拖动的累计距离；被拖的那一项中心越过相邻项时，交换两者位置。
- */
-private class DragDropState(
-    private val state: LazyListState,
-    private val onMove: (Int, Int) -> Unit,
-) {
-    var draggingItemIndex by mutableStateOf<Int?>(null)
-        private set
-
-    private var draggedDistance by mutableFloatStateOf(0f)
-    private var initialOffset by mutableIntStateOf(0)
-
-    private val draggingItemInfo: LazyListItemInfo?
-        get() = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == draggingItemIndex }
-
-    /** 被拖动项相对于它当前布局位置的位移 */
-    val draggingItemOffset: Float
-        get() = draggingItemInfo?.let { initialOffset + draggedDistance - it.offset } ?: 0f
-
-    /** 返回是否成功开始拖动（按在某一项上） */
-    fun onDragStart(touch: Offset): Boolean {
-        val item = state.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-            touch.y.toInt() in info.offset..(info.offset + info.size)
-        } ?: return false
-        draggingItemIndex = item.index
-        initialOffset = item.offset
-        draggedDistance = 0f
-        return true
-    }
-
-    fun onDragInterrupted() {
-        draggingItemIndex = null
-        draggedDistance = 0f
-        initialOffset = 0
-    }
-
-    /** 处理一次拖动，返回需要自动滚动的距离（0 表示不需要） */
-    fun onDrag(dy: Float): Float {
-        draggedDistance += dy
-        val item = draggingItemInfo ?: return 0f
-        val start = item.offset + draggingItemOffset
-        val end = start + item.size
-        val middle = start + item.size / 2f
-
-        val target = state.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-            info.index != item.index && middle.toInt() in info.offset..(info.offset + info.size)
-        }
-        if (target != null) {
-            onMove(item.index, target.index)
-            draggingItemIndex = target.index
-        }
-
-        val layout = state.layoutInfo
-        return when {
-            draggedDistance > 0 -> (end - layout.viewportEndOffset).coerceAtLeast(0f)
-            draggedDistance < 0 -> (start - layout.viewportStartOffset).coerceAtMost(0f)
-            else -> 0f
         }
     }
 }

@@ -20,6 +20,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.yang.jianyin.BuildConfig
 import com.yang.jianyin.R
@@ -69,10 +77,31 @@ private val ABOUT_TEXT: String
 
 八、曲库整理：重复歌曲识别、修改歌曲信息不动原文件、按文件夹听、歌单可在曲库中隐藏、拼音首字母搜索
 
+## 源代码
+
+简音的全部源代码公开在 GitHub 上，可以查看简音做了什么、联网发送了什么；每个版本的安装包也同时发布在那里。发现问题或有建议，欢迎在 GitHub 上提 Issue。
+
+https://github.com/yxpxa/JianYin
+
 ## 联网说明
 
 联网只用于查歌词、下载封面（都可关闭）和 AI 功能，只发送歌名、歌手、专辑等文字，不上传音乐文件。
 """
+
+private val URL = Regex("""https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+""")
+
+/** 把文字里的网址变成可以点击的链接（用系统浏览器打开） */
+private fun linkify(text: String, color: Color): AnnotatedString = buildAnnotatedString {
+    var last = 0
+    for (m in URL.findAll(text)) {
+        append(text.substring(last, m.range.first))
+        withLink(LinkAnnotation.Url(m.value, TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline)))) {
+            append(m.value)
+        }
+        last = m.range.last + 1
+    }
+    append(text.substring(last))
+}
 
 /** 一段文字：标题（# / ##）、列表项（- ）或普通段落 */
 private sealed interface Block {
@@ -102,6 +131,7 @@ fun LegalScreen(
     onBack: () -> Unit,
 ) {
     val blocks = remember(doc) { parse(doc.text) }
+    val linkColor = MaterialTheme.colorScheme.primary
     Scaffold(
         topBar = {
             TopAppBar(
@@ -135,10 +165,10 @@ fun LegalScreen(
                     )
                     is Block.Bullet -> Row(Modifier.padding(vertical = 3.dp)) {
                         Text("•  ", style = MaterialTheme.typography.bodyMedium)
-                        Text(block.text, style = MaterialTheme.typography.bodyMedium)
+                        Text(linkify(block.text, linkColor), style = MaterialTheme.typography.bodyMedium)
                     }
                     is Block.Paragraph -> Text(
-                        block.text,
+                        linkify(block.text, linkColor),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 4.dp),

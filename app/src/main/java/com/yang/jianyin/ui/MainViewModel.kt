@@ -31,6 +31,7 @@ import com.yang.jianyin.lyrics.DownloadedLyrics
 import com.yang.jianyin.lyrics.Lyrics
 import com.yang.jianyin.library.DuplicateReport
 import com.yang.jianyin.library.Folders
+import com.yang.jianyin.library.MediaScan
 import com.yang.jianyin.library.MusicFolder
 import com.yang.jianyin.library.ScanState
 import com.yang.jianyin.library.TrackDetailsLoader
@@ -202,6 +203,29 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch {
             scanAndRemember()
             c.lyrics.invalidate() // 顺便刷新歌词（可能新放了 .lrc 文件）
+        }
+    }
+
+    /**
+     * 重新扫描某个文件夹：先让系统媒体库重新读取这个文件夹（新放进去、改过标签的歌），再同步曲库。
+     * 刚拷进手机的歌，系统有时不会马上收录，用这个可以立即看到。
+     */
+    fun rescanFolder(folder: MusicFolder) {
+        viewModelScope.launch {
+            val before = folder.trackCount
+            MediaScan.scanFolder(c.appContext, folder.path)
+            scanAndRemember()
+            c.lyrics.invalidate()
+            // 用下面这条针对文件夹的提示代替整库扫描的提示；扫描失败时保留失败提示
+            if (library.scanState.value is ScanState.Done) library.consumeScanState() else return@launch
+            val after = library.browsableTracks.value.count { Folders.parentOf(it) == folder.path }
+            toast(
+                when {
+                    after > before -> "「${folder.name}」新增 ${after - before} 首，共 $after 首"
+                    after < before -> "「${folder.name}」现在有 $after 首（少了 ${before - after} 首）"
+                    else -> "「${folder.name}」已重新扫描，共 $after 首"
+                },
+            )
         }
     }
 
@@ -470,6 +494,8 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     fun removeFromPlaylist(playlistId: Long, trackId: Long) = library.removeFromPlaylist(playlistId, trackId)
 
     /** 保存拖动排序后的歌单顺序 */
+    fun reorderPlaylists(orderedIds: List<Long>) = library.reorderPlaylists(orderedIds)
+
     fun reorderPlaylist(playlistId: Long, orderedIds: List<Long>) {
         library.reorderPlaylist(playlistId, orderedIds)
         toast("已保存歌单顺序")

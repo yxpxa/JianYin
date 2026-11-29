@@ -39,6 +39,11 @@ class AppSettings(context: Context) {
             ?.mapNotNull { it.toLongOrNull() }
             .orEmpty()
 
+    /** 立即把所有设置写到磁盘（进程马上要结束时用；平时 apply 是异步写的） */
+    fun flush() {
+        prefs.edit().commit()
+    }
+
     fun saveLastQueue(ids: List<Long>) {
         prefs.edit { putString(KEY_LAST_QUEUE, ids.joinToString(",")) }
     }

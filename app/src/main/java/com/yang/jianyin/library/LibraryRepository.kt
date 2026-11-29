@@ -266,6 +266,12 @@ class LibraryRepository(
         refreshPlaylists()
     }
 
+    /** 歌单列表的顺序（长按拖动后保存） */
+    fun reorderPlaylists(orderedIds: List<Long>) = write {
+        collectionDao.reorderPlaylists(orderedIds)
+        _playlists.value = collectionDao.playlists()
+    }
+
     fun renamePlaylist(playlistId: Long, name: String) = write {
         collectionDao.renamePlaylist(playlistId, name)
         refreshPlaylists()

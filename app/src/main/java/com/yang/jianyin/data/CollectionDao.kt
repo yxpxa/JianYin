@@ -65,7 +65,7 @@ class CollectionDao(private val database: MusicDatabase) {
                  WHERE pt.playlist_id = p.id ORDER BY pt.position LIMIT 1) AS cover,
                 p.hide_in_library
             FROM playlists p
-            ORDER BY p.created_at
+            ORDER BY p.sort_order, p.created_at
             """.trimIndent(),
             null,
         ).use { c ->
@@ -85,12 +85,32 @@ class CollectionDao(private val database: MusicDatabase) {
     fun createPlaylist(name: String): Long {
         val now = System.currentTimeMillis()
         val stmt = database.writableDatabase.compileStatement(
-            "INSERT INTO playlists (name, created_at, updated_at) VALUES (?, ?, ?)",
+            // 新歌单排在最后
+            "INSERT INTO playlists (name, created_at, updated_at, sort_order) " +
+                "VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM playlists))",
         )
         stmt.bindString(1, name)
         stmt.bindLong(2, now)
         stmt.bindLong(3, now)
         return stmt.executeInsert()
+    }
+
+    /** 按新顺序保存歌单列表 */
+    fun reorderPlaylists(orderedIds: List<Long>) {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val update = db.compileStatement("UPDATE playlists SET sort_order = ? WHERE id = ?")
+            orderedIds.forEachIndexed { index, id ->
+                update.clearBindings()
+                update.bindLong(1, index + 1L)
+                update.bindLong(2, id)
+                update.executeUpdateDelete()
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun renamePlaylist(playlistId: Long, name: String) {
