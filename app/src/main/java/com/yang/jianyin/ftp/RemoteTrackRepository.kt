@@ -82,12 +82,50 @@ class RemoteTrackRepository(
     /** 读同目录歌词失败的服务器 → 时间（连不上时 1 分钟内不再试，免得每首歌都等超时） */
     private val lyricsFailures = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
-    /** 缓存键里的版本："大小-修改时间" */
-    fun versionOf(uri: Uri): String = byUri[uri.toString()]?.let { "${it.size}-${it.dateModified}" }.orEmpty()
 
-    /** 之前浏览过的目录内容（没有返回 null），用来秒开 */
-    fun cachedFolder(serverId: Long, path: String): FtpFolder? = synchronized(folderCache) {
-        folderCache["$serverId:${FtpServerStore.normalizePath(path)}"]
+    /**
+     * 之前浏览过的目录内容（没有返回 null），用来秒开：先查内存，再查数据库（重启 App 后也有）。
+     * 在后台线程调用。
+     */
+    fun cachedFolder(serverId: Long, path: String): FtpFolder? {
+        val dir = FtpServerStore.normalizePath(path)
+        synchronized(folderCache) { folderCache["$serverId:$dir"] }?.let { return it }
+        val names = runCatching {
+            database.readableDatabase.rawQuery(
+                "SELECT folders FROM remote_dirs WHERE server_id = ? AND path = ?",
+                arrayOf(serverId.toString(), dir),
+            ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull() ?: return null
+        val folders = names.split('\n').filter { it.isNotEmpty() }.map { name ->
+            FtpEntry(name, if (dir == "/") "/$name" else "$dir/$name", isDirectory = true, size = 0, modified = 0)
+        }
+        // 这个目录里的歌：路径在这个目录下、且不在更深的子目录里
+        val prefix = FtpUris.build(serverId, if (dir == "/") "/" else "$dir/").toString()
+        val tracks = _tracks.value.values
+            .filter { it.path.startsWith(prefix) && '/' !in it.path.substring(prefix.length) }
+            .sortedBy { Uri.parse(it.path).lastPathSegment.orEmpty().lowercase() }
+        return FtpFolder(serverId, dir, folders, tracks).also {
+            synchronized(folderCache) { folderCache["$serverId:$dir"] = it }
+        }
+    }
+
+    // ---------------- 播放次数（缓存满时先删听得最少的） ----------------
+
+    private val playCounts = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+
+    /** 某首 FTP 歌曲的播放次数 */
+    fun playCount(id: Long): Int = playCounts[id] ?: 0
+
+    /** 缓存键对应歌曲的播放次数（找不到歌曲时为 0） */
+    fun playCountOf(uri: String): Int = byUri[uri]?.let { playCount(it.id) } ?: 0
+
+    /** 播放了一次（在后台线程调用） */
+    fun recordPlay(id: Long) {
+        if (id >= 0) return
+        playCounts[id] = playCount(id) + 1
+        runCatching {
+            database.writableDatabase.execSQL("UPDATE remote_tracks SET play_count = play_count + 1 WHERE id = ?", arrayOf<Any>(-id))
+        }
     }
 
     private fun publish(map: Map<Long, Track>) {
@@ -100,13 +138,14 @@ class RemoteTrackRepository(
     fun load() {
         val map = LinkedHashMap<Long, Track>()
         database.readableDatabase.rawQuery(
-            "SELECT id, server_id, path, title, artist, album, duration_ms, size, modified, tagged FROM remote_tracks",
+            "SELECT id, server_id, path, title, artist, album, duration_ms, size, modified, tagged, play_count FROM remote_tracks",
             null,
         ).use { c ->
             while (c.moveToNext()) {
                 val t = trackOf(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getLong(6), c.getLong(7), c.getLong(8))
                 map[t.id] = t
                 if (c.getInt(9) != 0) tagged += t.id
+                if (c.getInt(10) > 0) playCounts[t.id] = c.getInt(10)
             }
         }
         publish(map)
@@ -136,6 +175,20 @@ class RemoteTrackRepository(
         val audio = entries.filter { !it.isDirectory && it.name.substringAfterLast('.', "").lowercase() in AUDIO_EXTENSIONS }
         val tracks = withContext(io) { register(serverId, audio) }
         enrichTags(tracks)
+        // 子文件夹名存进数据库，下次（包括重启后）打开先显示
+        runCatching {
+            database.writableDatabase.insertWithOnConflict(
+                "remote_dirs",
+                null,
+                ContentValues().apply {
+                    put("server_id", serverId)
+                    put("path", dir)
+                    put("folders", folders.joinToString("\n") { it.name })
+                    put("updated_at", System.currentTimeMillis())
+                },
+                android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+            )
+        }
         FtpFolder(serverId, dir, folders, tracks).also {
             synchronized(folderCache) { folderCache["$serverId:$dir"] = it }
         }
@@ -225,7 +278,9 @@ class RemoteTrackRepository(
                         null
                     }
                 }
-                val changed = existing != null && (existing.size != f.size || (f.modified != 0L && existing.modified != f.modified))
+                // 只按大小判断文件是否变了：LIST 的修改时间精度会随文件变旧而变化（近半年到分钟、更早只到日期），
+                // 用它判断会把没变的文件当成变了，白白删掉缓存
+                val changed = existing != null && f.size > 0 && existing.size > 0 && existing.size != f.size
                 val track = if (existing == null || changed) {
                     // 新文件或文件变了：先按文件名显示，标签稍后重读
                     val (artist, title) = TagFixer.parseFileName(f.name.substringBeforeLast('.'))

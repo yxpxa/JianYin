@@ -48,7 +48,8 @@ fun SearchScreen(
     bottomBar: @Composable () -> Unit,
     onBack: () -> Unit,
 ) {
-    val tracks by vm.tracks.collectAsStateWithLifecycle()
+    // 手机里的歌 + FTP 上浏览过的歌
+    val tracks by vm.searchableTracks.collectAsStateWithLifecycle()
     val tags by vm.aiTags.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
 

@@ -98,6 +98,7 @@ import com.yang.jianyin.ui.components.ArtworkLoader
 import com.yang.jianyin.ui.components.CompactTonalButton
 import com.yang.jianyin.ui.components.GRID_COLUMNS
 import com.yang.jianyin.ui.components.ListHeaderRow
+import com.yang.jianyin.ui.components.IconTile
 
 private val TABS = listOf("歌曲", "我喜欢", "歌单", "文件夹", "最近")
 
@@ -742,11 +743,12 @@ private fun FoldersTab(vm: MainViewModel, padding: PaddingValues, active: Boolea
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onOpenFtp)
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(painterResource(R.drawable.ic_dns), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(16.dp))
+                // 和下面本地文件夹一样的 48dp 方形图标
+                IconTile(R.drawable.ic_dns)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("FTP 音乐", style = MaterialTheme.typography.bodyLarge)
                     Text(
@@ -796,19 +798,7 @@ private fun FolderRow(
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.secondaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_folder),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-        }
+        IconTile(R.drawable.ic_folder)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(

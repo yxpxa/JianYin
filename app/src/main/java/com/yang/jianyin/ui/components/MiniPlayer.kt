@@ -102,6 +102,7 @@ fun MiniPlayer(
                                 spectrum = spectrum,
                                 color = LocalContentColor.current,
                                 barCount = 3,
+                                gapRatio = 0.18f, // 比默认细约 0.7dp（2 像素）
                                 modifier = Modifier.size(width = 16.dp, height = 16.dp),
                             )
                         } else {

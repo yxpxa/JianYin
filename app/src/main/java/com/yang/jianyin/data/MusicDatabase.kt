@@ -143,6 +143,22 @@ class MusicDatabase(context: Context) :
                 db.execSQL("UPDATE playlists SET sort_order = id")
             }
 
+            // v10 —— 1.4.0：FTP 歌曲的播放次数（缓存满时先删听得最少的），以及目录列表（下次打开先显示上次的内容）
+            10 -> {
+                db.execSQL("ALTER TABLE remote_tracks ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE remote_dirs (
+                        server_id  INTEGER NOT NULL REFERENCES ftp_servers(id) ON DELETE CASCADE,
+                        path       TEXT    NOT NULL,
+                        folders    TEXT    NOT NULL,  -- 子文件夹名，换行分隔
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY (server_id, path)
+                    )
+                    """.trimIndent(),
+                )
+            }
+
             // v9 —— 1.3.0：FTP 服务器和 FTP 上的歌曲（歌曲 id 用负数：-remote_tracks.id，和系统媒体库的正数 id 不冲突）
             9 -> {
                 db.execSQL(
@@ -214,6 +230,6 @@ class MusicDatabase(context: Context) :
 
     companion object {
         private const val NAME = "jianyin.db"
-        const val VERSION = 9
+        const val VERSION = 10
     }
 }

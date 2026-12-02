@@ -204,6 +204,17 @@ class AppSettings(context: Context) {
         _ftpOnlineOnly.value = enabled
     }
 
+    private val _ftpCacheGb = MutableStateFlow(prefs.getInt(KEY_FTP_CACHE_GB, 1).coerceIn(1, 50))
+
+    /** FTP 播放缓存上限（GB，1–50，默认 1） */
+    val ftpCacheGb: StateFlow<Int> = _ftpCacheGb.asStateFlow()
+
+    fun setFtpCacheGb(gb: Int) {
+        val v = gb.coerceIn(1, 50)
+        prefs.edit { putInt(KEY_FTP_CACHE_GB, v) }
+        _ftpCacheGb.value = v
+    }
+
     // ---- 列表 / 宫格显示（每个标签页单独记） ----
     private val gridFlows = HashMap<String, MutableStateFlow<Boolean>>()
 
@@ -403,6 +414,7 @@ class AppSettings(context: Context) {
         private const val KEY_UPDATE_SERVER = "update_server"
         private const val KEY_AI_INTRO_PROMPT = "ai_intro_prompt"
         private const val KEY_FTP_ONLINE_ONLY = "ftp_online_only"
+        private const val KEY_FTP_CACHE_GB = "ftp_cache_gb"
         private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
         private const val KEY_SCAN_RULES_VERSION = "scan_rules_version"
         private const val KEY_SORT_ORDER = "sort_order"

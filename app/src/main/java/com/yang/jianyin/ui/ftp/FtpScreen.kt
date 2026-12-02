@@ -26,7 +26,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +70,14 @@ import android.net.Uri
 import androidx.compose.material3.Checkbox
 import com.yang.jianyin.data.Track
 import com.yang.jianyin.ftp.CachedSong
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import com.yang.jianyin.ui.components.IconTile
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 
 /**
  * FTP 音乐：服务器列表 → 选一台浏览文件夹 → 点歌播放。
@@ -88,6 +95,8 @@ fun FtpScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit, onBack: () -
     var menuOpen by remember { mutableStateOf(false) }
     var cacheBytes by remember { mutableStateOf(0L) }
     var showCache by remember { mutableStateOf(false) }
+    // 菜单里的"刷新"：让当前文件夹重新从服务器读取
+    var folderReload by remember { mutableIntStateOf(0) }
     val onlineOnly by vm.ftpOnlineOnly.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
@@ -119,20 +128,8 @@ fun FtpScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit, onBack: () -
                     }
                 },
                 title = {
-                    if (server == null) {
-                        Text("FTP 音乐")
-                    } else {
-                        Column {
-                            Text(server.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                path ?: "/",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    // 路径在下面的导航条里显示，这里只放名字（一行）
+                    Text(server?.label ?: "FTP 音乐", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 actions = {
                     if (server == null) {
@@ -148,6 +145,25 @@ fun FtpScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit, onBack: () -
                             Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "更多")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            // 在文件夹里时：播放整个文件夹、刷新
+                            if (server != null && path != null) {
+                                DropdownMenuItem(
+                                    text = { Text("播放整个文件夹（含子文件夹）") },
+                                    leadingIcon = { Icon(painterResource(R.drawable.ic_play), contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        vm.playFtpFolder(server.id, path, vm.ftpSourceLabel(server, path))
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("刷新") },
+                                    leadingIcon = { Icon(painterResource(R.drawable.ic_refresh), contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        folderReload++
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("在线播放（不缓存）") },
                                 leadingIcon = {
@@ -193,6 +209,18 @@ fun FtpScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit, onBack: () -
                 path = path,
                 padding = padding,
                 onOpenFolder = { pathStack.add(it.path) },
+                onJump = { target ->
+                    // 点导航条上的某一级：路径栈截到那一级（返回键照样逐级返回）
+                    val root = FtpServerStore.normalizePath(server.rootPath)
+                    pathStack.clear()
+                    ancestors(root, target).forEach { pathStack.add(it) }
+                },
+                onServers = {
+                    serverId = null
+                    pathStack.clear()
+                },
+                onFolders = onBack,
+                reloadKey = folderReload,
             )
         }
     }
@@ -269,11 +297,11 @@ private fun ServerList(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpen(s) }
-                    .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                    .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(painterResource(R.drawable.ic_dns), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(16.dp))
+                IconTile(R.drawable.ic_dns)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(s.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -310,21 +338,124 @@ private fun FolderView(
     path: String,
     padding: PaddingValues,
     onOpenFolder: (FtpEntry) -> Unit,
+    onJump: (String) -> Unit,
+    onServers: () -> Unit,
+    onFolders: () -> Unit,
+    reloadKey: Int,
 ) {
-    // 浏览过的目录先显示上次的内容，同时在后台刷新
-    var folder by remember(server.id, path) { mutableStateOf(vm.cachedFtpFolder(server.id, path)) }
+    var folder by remember(server.id, path) { mutableStateOf<FtpFolder?>(null) }
     var error by remember(server.id, path) { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     val remote by vm.trackMap.collectAsStateWithLifecycle()
 
-    LaunchedEffect(server.id, path, reload) {
+    LaunchedEffect(server.id, path, reload, reloadKey) {
         error = null
+        // 先显示上次的内容（内存或数据库里的，重启 App 后也有），再从服务器刷新
+        if (folder == null) folder = vm.cachedFtpFolder(server.id, path)
         vm.browseFtp(server.id, path)
             .onSuccess { folder = it }
             // 有上次的内容时只提示，不把列表换成错误页
             .onFailure { e -> if (folder == null) error = e.message ?: "连接失败" else vm.toast("刷新失败：${e.message}") }
     }
 
+    val innerPadding = PaddingValues(
+        bottom = padding.calculateBottomPadding(),
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(top = padding.calculateTopPadding()),
+    ) {
+        Breadcrumb(
+            server = server,
+            path = path,
+            onJump = onJump,
+            onServers = onServers,
+            onFolders = onFolders,
+        )
+        Box(Modifier.weight(1f)) {
+            FolderContent(vm, server, path, folder, error, remote, innerPadding, onOpenFolder) { reload++ }
+        }
+    }
+}
+
+/** 路径导航条：文件夹 › FTP 音乐 › 服务器 › music › 2008，点哪一级跳到哪一级 */
+@Composable
+private fun Breadcrumb(
+    server: FtpServer,
+    path: String,
+    onJump: (String) -> Unit,
+    onServers: () -> Unit,
+    onFolders: () -> Unit,
+) {
+    val root = FtpServerStore.normalizePath(server.rootPath)
+    val levels = ancestors(root, path)
+    val scroll = rememberScrollState()
+    LaunchedEffect(path) { scroll.animateScrollTo(scroll.maxValue) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(scroll)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Crumb("文件夹", current = false, onClick = onFolders)
+        CrumbArrow()
+        Crumb("FTP 音乐", current = false, onClick = onServers)
+        levels.forEachIndexed { i, p ->
+            CrumbArrow()
+            val label = if (i == 0) server.label else p.substringAfterLast('/')
+            Crumb(label, current = i == levels.lastIndex) { onJump(p) }
+        }
+    }
+}
+
+@Composable
+private fun Crumb(label: String, current: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(enabled = !current, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun CrumbArrow() {
+    Text("›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** 从起始目录到 [path] 的每一级（含两端）；[path] 不在起始目录下时从根目录算 */
+private fun ancestors(root: String, path: String): List<String> {
+    val target = FtpServerStore.normalizePath(path)
+    val start = if (root == "/" || target == root || target.startsWith("$root/")) root else "/"
+    val result = mutableListOf(start)
+    val rest = if (start == "/") target.removePrefix("/") else target.removePrefix(start).removePrefix("/")
+    var cur = start
+    rest.split('/').filter { it.isNotEmpty() }.forEach { seg ->
+        cur = if (cur == "/") "/$seg" else "$cur/$seg"
+        result += cur
+    }
+    return result
+}
+
+/** 目录内容：出错页 / 加载中 / 文件夹和歌曲列表 */
+@Composable
+private fun FolderContent(
+    vm: MainViewModel,
+    server: FtpServer,
+    path: String,
+    folder: FtpFolder?,
+    error: String?,
+    remote: Map<Long, Track>,
+    padding: PaddingValues,
+    onOpenFolder: (FtpEntry) -> Unit,
+    onReload: () -> Unit,
+) {
     val current = folder
     when {
         error != null -> Column(
@@ -345,7 +476,7 @@ private fun FolderView(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(16.dp))
-            Button(onClick = { reload++ }) { Text("重试") }
+            Button(onClick = onReload) { Text("重试") }
         }
 
         current == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -358,43 +489,31 @@ private fun FolderView(
             // 播放页顶部显示"服务器名 · 文件夹"
             val name = vm.ftpSourceLabel(server, path)
             val source = QueueSource(name)
+            val grid by vm.gridMode(GRID_FTP).collectAsStateWithLifecycle()
             TrackList(
                 tracks = tracks,
                 vm = vm,
                 contentPadding = padding,
                 source = source,
+                grid = grid,
                 header = {
-                    item(key = "ftp_actions") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(onClick = { vm.playFtpFolder(server.id, path, name) }) {
-                                Text("播放整个文件夹（含子文件夹）")
-                            }
-                            Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { reload++ }) {
-                                Icon(painterResource(R.drawable.ic_refresh), contentDescription = "刷新")
-                            }
-                        }
-                    }
                     items(current.folders, key = { "dir:" + it.path }) { dir ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onOpenFolder(dir) }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(painterResource(R.drawable.ic_folder), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(16.dp))
+                            IconTile(R.drawable.ic_folder)
+                            Spacer(Modifier.width(12.dp))
                             Text(dir.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (tracks.isNotEmpty()) {
-                        playAllHeader(tracks.size) { vm.playAll(tracks, source) }
+                        playAllHeader(tracks.size, grid = grid, onGridChange = { vm.setGridMode(GRID_FTP, it) }) {
+                            vm.playAll(tracks, source)
+                        }
                     } else if (current.folders.isEmpty()) {
                         item(key = "ftp_empty") {
                             Text(
@@ -413,6 +532,9 @@ private fun FolderView(
         }
     }
 }
+
+/** FTP 文件夹里歌曲的列表/宫格设置 */
+private const val GRID_FTP = "ftp"
 
 /** 添加 / 编辑服务器 */
 @Composable
@@ -478,10 +600,12 @@ private fun ServerDialog(vm: MainViewModel, initial: FtpServer, onDismiss: () ->
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 OutlinedTextField(rootPath, { rootPath = it }, label = { Text("起始目录（如 /music）") }, singleLine = true)
 
-                Text("加密", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(FtpSecurity.NONE to "不加密", FtpSecurity.EXPLICIT to "FTPS 显式", FtpSecurity.IMPLICIT to "FTPS 隐式").forEach { (s, label) ->
-                        FilterChip(
+                Text("加密方式（FTPS）", style = MaterialTheme.typography.labelLarge)
+                // 三段等宽按钮，文字短，不会换行
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val options = listOf(FtpSecurity.NONE to "不加密", FtpSecurity.EXPLICIT to "显式", FtpSecurity.IMPLICIT to "隐式")
+                    options.forEachIndexed { i, (s, label) ->
+                        SegmentedButton(
                             selected = security == s,
                             onClick = {
                                 security = s
@@ -489,8 +613,9 @@ private fun ServerDialog(vm: MainViewModel, initial: FtpServer, onDismiss: () ->
                                 if (s == FtpSecurity.IMPLICIT && port == "21") port = "990"
                                 if (s != FtpSecurity.IMPLICIT && port == "990") port = "21"
                             },
-                            label = { Text(label) },
-                        )
+                            shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
+                            icon = {},
+                        ) { Text(label, maxLines = 1) }
                     }
                 }
                 if (security != FtpSecurity.NONE) {
@@ -500,9 +625,15 @@ private fun ServerDialog(vm: MainViewModel, initial: FtpServer, onDismiss: () ->
                     }
                 }
                 Text("文件名编码", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("" to "自动", "UTF-8" to "UTF-8", "GBK" to "GBK").forEach { (e, label) ->
-                        FilterChip(selected = encoding == e, onClick = { encoding = e }, label = { Text(label) })
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val options = listOf("" to "自动", "UTF-8" to "UTF-8", "GBK" to "GBK")
+                    options.forEachIndexed { i, (e, label) ->
+                        SegmentedButton(
+                            selected = encoding == e,
+                            onClick = { encoding = e },
+                            shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
+                            icon = {},
+                        ) { Text(label, maxLines = 1) }
                     }
                 }
                 if (security == FtpSecurity.NONE) {
@@ -563,7 +694,7 @@ private fun CacheDialog(vm: MainViewModel, onDismiss: () -> Unit) {
         text = {
             Column {
                 Text(
-                    if (list == null) "正在读取…" else "共 ${list.size} 首，${mb(total)}（上限 1 GB，满了自动删最久没听的）",
+                    if (list == null) "正在读取…" else "${list.size} 首 · ${mb(total)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -571,7 +702,7 @@ private fun CacheDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                 if (list != null && list.isEmpty()) {
                     Text("还没有缓存。播放 FTP 歌曲时会自动缓存播放过的部分。", style = MaterialTheme.typography.bodyMedium)
                 }
-                LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                LazyColumn(Modifier.heightIn(max = 300.dp)) {
                     items(list.orEmpty(), key = { it.first.key }) { (song, track) ->
                         Row(
                             modifier = Modifier

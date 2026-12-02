@@ -183,8 +183,12 @@ class LyricsRepository(
 
     private class LocalLyrics(val bytes: ByteArray, val source: LyricsSource, val provider: String? = null)
 
-    /** 按优先级读取本地歌词（不联网、不用缓存） */
-    private fun readLocal(track: Track): LocalLyrics? {
+    /**
+     * 按优先级读取本地歌词（不用内存缓存）。
+     * FTP 歌曲同目录的 .lrc 第一次要联网读，读到后保存到歌词下载目录（和在线下载的歌词放一起，
+     * 文件名按歌名歌手），之后离线也能显示，也能被歌词搜索找到；[allowNetwork] = false 时只读已保存的。
+     */
+    private fun readLocal(track: Track, allowNetwork: Boolean = true): LocalLyrics? {
         val key = cacheKey(track)
 
         // 0. 手动修改过的
@@ -193,19 +197,23 @@ class LyricsRepository(
 
         // 1–2. 本地 .lrc
         if (track.isRemote) {
-            // FTP 歌曲：同目录的 .lrc（要联网读服务器）
-            remoteLyrics(track)?.let { return LocalLyrics(it, LyricsSource.LOCAL_FILE) }
+            savedLyrics(key)?.let { return it }
+            if (allowNetwork) {
+                remoteLyrics(track)?.let { bytes ->
+                    runCatching {
+                        File(downloadDir, "$key.lrc").writeBytes(bytes)
+                        File(downloadDir, "$key.src").writeText(FTP_PROVIDER)
+                    }
+                    return LocalLyrics(bytes, LyricsSource.DOWNLOADED, FTP_PROVIDER)
+                }
+            }
         } else {
             readSibling(track)?.let { return LocalLyrics(it, LyricsSource.LOCAL_FILE) }
         }
         readFromFolder(track)?.let { return LocalLyrics(it, LyricsSource.LYRICS_FOLDER) }
 
         // 3. 以前下载过的
-        val saved = File(downloadDir, "$key.lrc")
-        if (saved.isFile) {
-            val provider = File(downloadDir, "$key.src").takeIf { it.isFile }?.readText()?.trim()
-            return LocalLyrics(saved.readBytes(), LyricsSource.DOWNLOADED, provider)
-        }
+        savedLyrics(key)?.let { return it }
 
         // 4. 歌曲文件内嵌的歌词
         if (!track.isRemote) EmbeddedLyrics.read(context, track)?.let {
@@ -214,9 +222,17 @@ class LyricsRepository(
         return null
     }
 
-    /** 歌词搜索建索引用：只读本地，不写内存缓存（避免挤掉正在用的歌词） */
+    /** 下载目录里保存的歌词（在线下载的、FTP 同目录读到的） */
+    private fun savedLyrics(key: String): LocalLyrics? {
+        val saved = File(downloadDir, "$key.lrc")
+        if (!saved.isFile) return null
+        val provider = File(downloadDir, "$key.src").takeIf { it.isFile }?.readText()?.trim()
+        return LocalLyrics(saved.readBytes(), LyricsSource.DOWNLOADED, provider)
+    }
+
+    /** 歌词搜索建索引用：只读本地，不联网，不写内存缓存（避免挤掉正在用的歌词） */
     suspend fun readLocalForIndex(track: Track): Lyrics? = withContext(Dispatchers.IO) {
-        val local = runCatching { readLocal(track) }.getOrNull() ?: return@withContext null
+        val local = runCatching { readLocal(track, allowNetwork = false) }.getOrNull() ?: return@withContext null
         val text = runCatching { LrcParser.decode(local.bytes) }.getOrNull() ?: return@withContext null
         runCatching { LrcParser.parse(text) }.getOrNull()
     }
@@ -469,6 +485,8 @@ class LyricsRepository(
     }
 
     companion object {
+        /** FTP 同目录读到并保存的歌词，来源显示为这个 */
+        const val FTP_PROVIDER = "FTP 同目录"
         /** 最多遍历的文件夹数量，防止误选整个存储时卡太久 */
         private const val MAX_DIRS = 500
 

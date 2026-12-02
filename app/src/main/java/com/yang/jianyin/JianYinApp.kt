@@ -42,6 +42,10 @@ import com.yang.jianyin.data.Track
 import com.yang.jianyin.ftp.FtpMedia
 import com.yang.jianyin.ftp.FtpServerStore
 import com.yang.jianyin.ftp.RemoteTrackRepository
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 
 class JianYinApp : Application() {
 
@@ -127,12 +131,17 @@ class AppContainer(context: Context) {
     val ftpServers = FtpServerStore(database, secrets)
 
     /** FTP 播放缓存和数据源 */
-    val ftpMedia = FtpMedia(appContext, servers = { ftpServers.get(it) }, onlineOnly = { settings.ftpOnlineOnly.value })
+    val ftpMedia = FtpMedia(
+        appContext,
+        servers = { ftpServers.get(it) },
+        onlineOnly = { settings.ftpOnlineOnly.value },
+        limitGb = { settings.ftpCacheGb.value },
+    )
 
     /** FTP 上浏览过的歌（负数 id），和本地歌曲一样能播放、收藏、加歌单 */
     val remoteTracks = RemoteTrackRepository(appContext, database, ftpServers, ftpMedia, appScope).also { remote ->
         Track.remoteUri = { remote.uri(it) }
-        ftpMedia.versionOf = { remote.versionOf(it) }
+        ftpMedia.playCountOf = { remote.playCountOf(it) }
         ArtworkLoader.remoteLookup = { remote.tracks.value[it] }
         ArtworkLoader.remoteArtwork = { remote.artworkFile(it) }
         remote.onArtworkSaved = { id -> appScope.launch(Dispatchers.Main) { ArtworkLoader.invalidateTrack(id) } }
@@ -140,6 +149,8 @@ class AppContainer(context: Context) {
         appScope.launch(Dispatchers.IO) {
             runCatching { ftpServers.load() }
             runCatching { remote.load() }
+            // 有过 FTP 缓存时，清掉旧版本重复生成的缓存键
+            if (java.io.File(appContext.cacheDir, "ftp_media").exists()) runCatching { ftpMedia.cleanLegacyKeys() }
         }
     }
 
@@ -150,7 +161,12 @@ class AppContainer(context: Context) {
     }
 
     /** 歌词搜索（后台增量建索引） */
-    val lyricsSearch = LyricsSearch(LyricsIndexDao(database), lyrics, library.tracks, appScope)
+    /** 可搜索的歌：手机里的（不含隐藏歌单）+ FTP 上浏览过的 */
+    val searchableTracks: StateFlow<List<Track>> = combine(library.tracks, remoteTracks.tracks) { local, remote ->
+        if (remote.isEmpty()) local else local + remote.values
+    }.stateIn(appScope, SharingStarted.Eagerly, emptyList())
+
+    val lyricsSearch = LyricsSearch(LyricsIndexDao(database), lyrics, searchableTracks, appScope)
 
     /** 音量均衡（响度归一），由播放服务绑定到播放器 */
     val loudness = LoudnessNormalizer(appContext, settings, appScope)

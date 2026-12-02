@@ -29,6 +29,7 @@ import com.yang.jianyin.JianYinApp
 import com.yang.jianyin.MainActivity
 import com.yang.jianyin.R
 import com.yang.jianyin.data.Track
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import android.os.Build
@@ -342,6 +343,8 @@ class PlaybackService : MediaSessionService() {
         private fun record(id: Long) {
             recordedId = id
             container.library.recordPlay(id)
+            // FTP 歌曲另记播放次数：缓存满时先删听得最少的
+            if (id < 0) container.appScope.launch(Dispatchers.IO) { container.remoteTracks.recordPlay(id) }
         }
 
         /** 切歌：记下当前歌曲（下次打开恢复）；正在播放的话写入"最近播放" */

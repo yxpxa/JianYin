@@ -82,6 +82,9 @@ import com.yang.jianyin.ui.components.InfoDialog
 import com.yang.jianyin.ui.components.SleepTimerDialog
 import com.yang.jianyin.ui.components.TextInputDialog
 import com.yang.jianyin.ui.components.sleepTimerLabel
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlinx.coroutines.delay
 
 /** 说明弹窗的内容（页面上只放 ⓘ 按钮，点开才看到） */
 private enum class SettingsInfo(val title: String, val message: String) {
@@ -179,6 +182,8 @@ fun SettingsScreen(
     val wiredControl by vm.wiredControl.collectAsStateWithLifecycle()
     val bluetoothLyrics by vm.bluetoothLyrics.collectAsStateWithLifecycle()
     val spectrumEnabled by vm.spectrumEnabled.collectAsStateWithLifecycle()
+    val ftpCacheGb by vm.ftpCacheGb.collectAsStateWithLifecycle()
+    var editingCache by remember { mutableStateOf(false) }
 
     val excludedFolders by vm.excludedFolders.collectAsStateWithLifecycle()
     var showExcluded by remember { mutableStateOf(false) }
@@ -346,6 +351,7 @@ fun SettingsScreen(
             // ---------------- 音乐库 ----------------
             SectionTitle("音乐库")
             SettingItem("重新扫描", value = "${tracks.size} 首", onClick = vm::rescan)
+            SettingItem("FTP 缓存上限", value = "$ftpCacheGb GB", onClick = { editingCache = true })
             SettingItem(
                 title = "重复歌曲",
                 value = when {
@@ -433,7 +439,7 @@ fun SettingsScreen(
             SectionTitle("关于")
             SettingItem("使用说明", onClick = onOpenHelp)
             SettingItem("关于简音", value = "v${BuildConfig.VERSION_NAME}", onClick = { onOpenLegal(LegalDoc.ABOUT) })
-            SettingItem("检查更新", value = "当前 v${BuildConfig.VERSION_NAME}", onClick = vm::checkUpdate)
+            SettingItem("检查更新", onClick = vm::checkUpdate)
 
             // 三个协议并排放在最后一行，均匀分布
             Row(
@@ -452,6 +458,9 @@ fun SettingsScreen(
     }
 
     UpdateDialog(vm)
+    if (editingCache) {
+        CacheLimitDialog(vm) { editingCache = false }
+    }
     if (showThemePicker) {
         ThemeDialog(
             current = AppTheme.fromId(themeMode),
@@ -1213,5 +1222,58 @@ private fun LyricsServerDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/**
+ * FTP 缓存上限：1–50 GB，但最多只能选到"缓存已用 + 剩余空间 − 保留空间"，
+ * 保留空间（总容量 10%，至少 2 GB）留给系统，缓存不会占满手机。剩余空间每 2 秒刷新一次。
+ */
+@Composable
+private fun CacheLimitDialog(vm: MainViewModel, onDismiss: () -> Unit) {
+    val saved by vm.ftpCacheGb.collectAsStateWithLifecycle()
+    var gb by remember { mutableFloatStateOf(saved.toFloat()) }
+    var storage by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            storage = vm.ftpStorage()
+            delay(2_000)
+        }
+    }
+    val gbBytes = 1073741824.0
+    // 能选的最大值：已用 + 剩余 − 保留，换算成 GB，限制在 1–50
+    val maxGb = storage?.let { (free, reserve, used) ->
+        ((used + free - reserve) / gbBytes).toInt().coerceIn(1, 50)
+    } ?: 50
+    LaunchedEffect(maxGb) { if (gb > maxGb) gb = maxGb.toFloat() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("FTP 缓存上限：${gb.toInt()} GB") },
+        text = {
+            Column {
+                Slider(
+                    value = gb.coerceAtMost(maxGb.toFloat()),
+                    onValueChange = { gb = it },
+                    valueRange = 1f..maxOf(maxGb, 2).toFloat(),
+                    steps = (maxOf(maxGb, 2) - 2).coerceAtLeast(0),
+                    enabled = maxGb > 1,
+                )
+                storage?.let { (free, _, used) ->
+                    Text(
+                        "手机剩余 ${"%.1f".format(free / gbBytes)} GB · 已缓存 ${"%.1f".format(used / gbBytes)} GB",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                vm.setFtpCacheGb(gb.toInt())
+                onDismiss()
+            }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
 }

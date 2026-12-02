@@ -87,6 +87,9 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     // ---------------- 状态 ----------------
 
     val tracks: StateFlow<List<Track>> = library.tracks
+
+    /** 搜索用：手机里的歌 + FTP 上浏览过的歌 */
+    val searchableTracks: StateFlow<List<Track>> get() = c.searchableTracks
     val scanState: StateFlow<ScanState> = library.scanState
     val playerState = player.state
     val playlists = library.playlists
@@ -108,7 +111,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val lyricsIndexVersion get() = c.lyricsSearch.version
 
     suspend fun searchLyrics(query: String): List<LyricsHit> =
-        c.lyricsSearch.search(query, library.tracks.value.associateBy { it.id }) // 不含隐藏歌单里的歌
+        c.lyricsSearch.search(query, c.searchableTracks.value.associateBy { it.id }) // 不含隐藏歌单里的歌，含 FTP 歌曲
 
     /** 播放键里跳动频谱条的数据 */
     val spectrum get() = c.spectrum
@@ -216,7 +219,21 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     /** 浏览过的目录（秒开用，没有返回 null） */
-    fun cachedFtpFolder(serverId: Long, path: String): FtpFolder? = c.remoteTracks.cachedFolder(serverId, path)
+    suspend fun cachedFtpFolder(serverId: Long, path: String): FtpFolder? =
+        withContext(Dispatchers.IO) { runCatching { c.remoteTracks.cachedFolder(serverId, path) }.getOrNull() }
+
+    /** FTP 播放缓存上限（GB） */
+    val ftpCacheGb: StateFlow<Int> = settings.ftpCacheGb
+    fun setFtpCacheGb(gb: Int) {
+        settings.setFtpCacheGb(gb)
+        viewModelScope.launch(Dispatchers.IO) { c.ftpMedia.applyLimit() }
+    }
+
+    /** 实际生效的缓存上限（字节，受手机剩余空间限制） */
+    suspend fun ftpEffectiveCacheLimit(): Long = withContext(Dispatchers.IO) { c.ftpMedia.effectiveLimitBytes() }
+
+    /** 手机存储：剩余、保留、缓存已用（字节） */
+    suspend fun ftpStorage(): Triple<Long, Long, Long> = withContext(Dispatchers.IO) { c.ftpMedia.storage() }
 
     suspend fun browseFtp(serverId: Long, path: String): Result<FtpFolder> =
         runCatching { c.remoteTracks.browse(serverId, path) }
