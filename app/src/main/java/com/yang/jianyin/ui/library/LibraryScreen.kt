@@ -89,6 +89,15 @@ import com.yang.jianyin.ui.components.TrackList
 import com.yang.jianyin.ui.components.playAllHeader
 import com.yang.jianyin.data.QueueSource
 import com.yang.jianyin.ui.components.PlaylistEqDialog
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import com.yang.jianyin.ui.components.ArtworkLoader
+import com.yang.jianyin.ui.components.CompactTonalButton
+import com.yang.jianyin.ui.components.GRID_COLUMNS
+import com.yang.jianyin.ui.components.ListHeaderRow
 
 private val TABS = listOf("歌曲", "我喜欢", "歌单", "文件夹", "最近")
 
@@ -103,6 +112,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenPlaylist: (Long) -> Unit,
     onOpenAiPlaylist: () -> Unit,
+    onOpenFtp: () -> Unit,
 ) {
     val context = LocalContext.current
     val tracks by vm.tracks.collectAsStateWithLifecycle()
@@ -162,6 +172,8 @@ fun HomeScreen(
         topBar = {
             Column {
                 TopAppBar(
+                    // 比默认 64dp 矮 12dp，标签行跟着上移，首页更紧凑
+                    expandedHeight = 52.dp,
                     title = {
                         Column {
                             Text("简音")
@@ -186,11 +198,16 @@ fun HomeScreen(
                 )
                 PrimaryTabRow(selectedTabIndex = tab) {
                     TABS.forEachIndexed { index, label ->
+                        // 比默认 48dp 矮 4dp：文字和下面短横线的间距缩小 2dp
                         Tab(
                             selected = tab == index,
                             onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
-                            text = { Text(label) },
-                        )
+                            modifier = Modifier.height(44.dp),
+                            selectedContentColor = MaterialTheme.colorScheme.primary,
+                            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            Text(label, style = MaterialTheme.typography.titleSmall)
+                        }
                     }
                 }
                 if (scanning) {
@@ -217,13 +234,18 @@ fun HomeScreen(
                     0 -> SongsTab(vm, padding, scanning, onOpenSettings)
                     1 -> FavoritesTab(vm, padding)
                     2 -> PlaylistsTab(vm, padding, onOpenPlaylist, onOpenAiPlaylist)
-                    3 -> FoldersTab(vm, padding, active = pagerState.currentPage == 3)
+                    3 -> FoldersTab(vm, padding, active = pagerState.currentPage == 3, onOpenFtp = onOpenFtp)
                     else -> RecentTab(vm, padding)
                 }
             }
         }
     }
 }
+
+/** 列表/宫格设置按标签页分别记 */
+private const val GRID_SONGS = "songs"
+private const val GRID_FAVORITES = "favorites"
+private const val GRID_PLAYLISTS = "playlists"
 
 // ======================= 歌曲 =======================
 
@@ -236,6 +258,7 @@ private fun SongsTab(
 ) {
     val tracks by vm.sortedTracks.collectAsStateWithLifecycle()
     val showHint by vm.showBackgroundHint.collectAsStateWithLifecycle()
+    val grid by vm.gridMode(GRID_SONGS).collectAsStateWithLifecycle()
 
     when {
         tracks.isEmpty() && scanning -> CenterMessage(padding) {
@@ -257,6 +280,7 @@ private fun SongsTab(
             vm = vm,
             contentPadding = padding,
             source = QueueSource.ALL,
+            grid = grid,
             header = {
                 if (showHint) {
                     item(key = "bg_hint") {
@@ -266,7 +290,7 @@ private fun SongsTab(
                         )
                     }
                 }
-                playAllHeader(tracks.size, onShuffle = { vm.shuffleAll(tracks, QueueSource.ALL) }) {
+                playAllHeader(tracks.size, grid = grid, onGridChange = { vm.setGridMode(GRID_SONGS, it) }) {
                     vm.playAll(tracks, QueueSource.ALL)
                 }
             },
@@ -327,6 +351,7 @@ private fun BackgroundHintCard(onOpen: () -> Unit, onDismiss: () -> Unit) {
 @Composable
 private fun FavoritesTab(vm: MainViewModel, padding: PaddingValues) {
     val tracks by vm.favoriteTracks.collectAsStateWithLifecycle()
+    val grid by vm.gridMode(GRID_FAVORITES).collectAsStateWithLifecycle()
     if (tracks.isEmpty()) {
         EmptyState(
             padding = padding,
@@ -339,8 +364,9 @@ private fun FavoritesTab(vm: MainViewModel, padding: PaddingValues) {
             vm = vm,
             contentPadding = padding,
             source = QueueSource.FAVORITES,
+            grid = grid,
             header = {
-                playAllHeader(tracks.size, onShuffle = { vm.shuffleAll(tracks, QueueSource.FAVORITES) }) {
+                playAllHeader(tracks.size, grid = grid, onGridChange = { vm.setGridMode(GRID_FAVORITES, it) }) {
                     vm.playAll(tracks, QueueSource.FAVORITES)
                 }
             },
@@ -359,6 +385,7 @@ private fun PlaylistsTab(
 ) {
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val grid by vm.gridMode(GRID_PLAYLISTS).collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<PlaylistSummary?>(null) }
     var eqFor by remember { mutableStateOf<PlaylistSummary?>(null) }
@@ -399,7 +426,9 @@ private fun PlaylistsTab(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(dragState) {
+            // 宫格模式不支持拖动排序（长按是弹出菜单）
+            .pointerInput(dragState, grid) {
+                if (grid) return@pointerInput
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
                         if (dragState.onDragStart(offset)) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -417,30 +446,44 @@ private fun PlaylistsTab(
         contentPadding = padding,
     ) {
         item(key = "new_playlist") {
-            // 新建歌单 | 自动歌单（AI）并排放一行
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlaylistActionButton(
-                    icon = R.drawable.ic_add,
-                    label = "新建歌单",
-                    onClick = { creating = true },
-                    modifier = Modifier.weight(1f),
-                )
+            // 新建歌单 | 自动歌单（AI）……列表/宫格，和歌曲页顶部同一种样式
+            ListHeaderRow(grid = grid, onGridChange = { vm.setGridMode(GRID_PLAYLISTS, it) }) {
+                CompactTonalButton(icon = R.drawable.ic_add, label = "新建歌单", onClick = { creating = true })
                 if (aiConfig.enabled) {
-                    PlaylistActionButton(
-                        icon = R.drawable.ic_ai,
-                        label = "自动歌单",
-                        onClick = onOpenAiPlaylist,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Spacer(Modifier.width(8.dp))
+                    CompactTonalButton(icon = R.drawable.ic_ai, label = "自动歌单", onClick = onOpenAiPlaylist)
                 }
             }
         }
-        itemsIndexed(ordered, key = { _, p -> p.id }) { index, p ->
+        if (grid) {
+            items(ordered.chunked(GRID_COLUMNS), key = { "row_" + it.first().id }) { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    row.forEach { p ->
+                        PlaylistGridCell(
+                            playlist = p,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onOpenPlaylist(p.id) },
+                        ) { close ->
+                            PlaylistMenuItems(
+                                playlist = p,
+                                close = close,
+                                onPlay = { vm.playPlaylist(p.id, p.name) },
+                                onRename = { renaming = p },
+                                onToggleHidden = { vm.setPlaylistHidden(p.id, !p.hiddenInLibrary) },
+                                onEq = { eqFor = p },
+                                onDelete = { deleting = p },
+                            )
+                        }
+                    }
+                    repeat(GRID_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        } else itemsIndexed(ordered, key = { _, p -> p.id }) { index, p ->
             val dragging = index + 1 == dragState.draggingItemIndex
             PlaylistRow(
                 modifier = if (dragging) {
@@ -555,27 +598,98 @@ private fun PlaylistRow(
                 )
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text("播放") },
-                    onClick = { menuOpen = false; onPlay() },
-                    enabled = playlist.trackCount > 0,
+                PlaylistMenuItems(
+                    playlist = playlist,
+                    close = { menuOpen = false },
+                    onPlay = onPlay,
+                    onRename = onRename,
+                    onToggleHidden = onToggleHidden,
+                    onEq = onEq,
+                    onDelete = onDelete,
                 )
-                DropdownMenuItem(text = { Text("重命名") }, onClick = { menuOpen = false; onRename() })
-                DropdownMenuItem(text = { Text("均衡器") }, onClick = { menuOpen = false; onEq() })
-                DropdownMenuItem(
-                    text = { Text(if (playlist.hiddenInLibrary) "在歌曲库中显示" else "在歌曲库中隐藏") },
-                    onClick = { menuOpen = false; onToggleHidden() },
-                )
-                DropdownMenuItem(text = { Text("删除") }, onClick = { menuOpen = false; onDelete() })
             }
         }
+    }
+}
+
+/** 歌单的 ⋮ 菜单（列表和宫格共用） */
+@Composable
+private fun PlaylistMenuItems(
+    playlist: PlaylistSummary,
+    close: () -> Unit,
+    onPlay: () -> Unit,
+    onRename: () -> Unit,
+    onToggleHidden: () -> Unit,
+    onEq: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text("播放") },
+        onClick = { close(); onPlay() },
+        enabled = playlist.trackCount > 0,
+    )
+    DropdownMenuItem(text = { Text("重命名") }, onClick = { close(); onRename() })
+    DropdownMenuItem(text = { Text("均衡器") }, onClick = { close(); onEq() })
+    DropdownMenuItem(
+        text = { Text(if (playlist.hiddenInLibrary) "在歌曲库中显示" else "在歌曲库中隐藏") },
+        onClick = { close(); onToggleHidden() },
+    )
+    DropdownMenuItem(text = { Text("删除") }, onClick = { close(); onDelete() })
+}
+
+/** 宫格模式的一个歌单：正方形封面 + 名称 + 首数；长按弹出菜单 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlaylistGridCell(
+    playlist: PlaylistSummary,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    menuContent: @Composable (close: () -> Unit) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = onClick, onLongClickLabel = "更多", onLongClick = { menuOpen = true }),
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f),
+        ) {
+            AlbumArt(
+                trackId = playlist.coverTrackId,
+                size = maxWidth,
+                cornerRadius = 10.dp,
+                pixels = ArtworkLoader.MEDIUM_PX,
+            )
+            Box(Modifier.align(Alignment.BottomEnd)) {
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    menuContent { menuOpen = false }
+                }
+            }
+        }
+        Text(
+            playlist.name,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+        )
+        Text(
+            "${playlist.trackCount} 首" + if (playlist.hiddenInLibrary) " · 已隐藏" else "",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 2.dp),
+        )
     }
 }
 
 // ======================= 文件夹 =======================
 
 @Composable
-private fun FoldersTab(vm: MainViewModel, padding: PaddingValues, active: Boolean) {
+private fun FoldersTab(vm: MainViewModel, padding: PaddingValues, active: Boolean, onOpenFtp: () -> Unit) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     var openPath by rememberSaveable { mutableStateOf<String?>(null) }
     val open = openPath?.let { p -> folders.firstOrNull { it.path == p } }
@@ -613,7 +727,7 @@ private fun FoldersTab(vm: MainViewModel, padding: PaddingValues, active: Boolea
                         }
                     }
                 }
-                playAllHeader(tracks.size, onShuffle = { vm.shuffleAll(tracks, source) }) {
+                playAllHeader(tracks.size) {
                     vm.playAll(tracks, source)
                 }
             },
@@ -621,15 +735,41 @@ private fun FoldersTab(vm: MainViewModel, padding: PaddingValues, active: Boolea
         return
     }
 
-    if (folders.isEmpty()) {
-        EmptyState(
-            padding = padding,
-            title = "没有找到文件夹",
-            message = "扫描到歌曲后，这里按文件夹列出。",
-        )
-        return
-    }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = padding) {
+        // 第一行：FTP 上的音乐（NAS、服务器）
+        item(key = "ftp_entry") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenFtp)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_dns), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("FTP 音乐", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "群晖 NAS、宝塔服务器等 FTP / FTPS 上的歌",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        if (folders.isEmpty()) {
+            item(key = "folders_empty") {
+                Text(
+                    "扫描到手机里的歌曲后，这里按文件夹列出。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                )
+            }
+        }
         items(folders, key = { it.path }) { folder ->
             FolderRow(
                 folder = folder,
@@ -786,7 +926,7 @@ private fun PermissionPrompt(
         Text("需要\"音乐和音频\"权限", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "简音只读取手机里的音乐文件用于播放，不联网、不上传任何数据。",
+            text = "简音只读取手机里的音乐文件用于播放，不会上传你的音乐文件。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -795,35 +935,5 @@ private fun PermissionPrompt(
         Button(onClick = onRequest) { Text("授予权限") }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = onOpenSettings) { Text("去系统设置开启") }
-    }
-}
-
-/** 歌单页顶部的按钮（新建歌单 / 自动歌单） */
-@Composable
-private fun PlaylistActionButton(
-    icon: Int,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier.size(40.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(icon),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = MaterialTheme.colorScheme.primary)
     }
 }

@@ -21,11 +21,12 @@ val hasReleaseKey = keystoreProps.getProperty("storeFile") != null
 
 android {
     namespace = "com.yang.jianyin"
+    // Compose 1.13 要求用 Android 37 的小版本（37.1 及以上）编译
     compileSdk {
-    version = release(37) {
-        minorApiLevel = 2
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
-}
 
     defaultConfig {
         applicationId = "com.yang.jianyin"
@@ -92,6 +93,11 @@ dependencies {
 
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
+    // FTP 歌曲的播放缓存
+    implementation(libs.androidx.media3.datasource)
+    implementation(libs.androidx.media3.database)
+    // FTP 音乐（群晖、宝塔、路由器等 FTP / FTPS 服务器）
+    implementation(libs.commons.net)
 }
 
 // ---- 一键导出：编译 release 版，并复制为 release/jianyin-v<版本号>.apk ----

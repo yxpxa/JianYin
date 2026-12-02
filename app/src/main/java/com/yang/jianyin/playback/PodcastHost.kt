@@ -179,7 +179,12 @@ class PodcastHost(
 
     private fun currentId(): Long? = main.currentMediaItem?.mediaId?.toLongOrNull()
 
-    private fun trackOf(id: Long): Track? = tracks().firstOrNull { it.id == id }
+    /** FTP 歌曲（负数 id）也能讲 */
+    private fun trackOf(id: Long): Track? = tracks().firstOrNull { it.id == id } ?: remoteTrack(id)
+
+    /** 由 PlaybackService 设置：按 id 查 FTP 歌曲 */
+    @Volatile
+    var remoteTrack: (Long) -> Track? = { null }
 
     /** 切歌：停掉上一首的播客；正在播放就决定这首要不要播 */
     private fun onTrackStart(id: Long?) {

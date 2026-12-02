@@ -7,6 +7,7 @@ coreKtx = "1.19.1"
 activityCompose = "1.13.0"
 lifecycle = "2.11.1"
 media3 = "1.11.1"
+commonsNet = "3.13.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -22,6 +23,11 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 
 androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplayer", version.ref = "media3" }
 androidx-media3-session = { group = "androidx.media3", name = "media3-session", version.ref = "media3" }
+androidx-media3-datasource = { group = "androidx.media3", name = "media3-datasource", version.ref = "media3" }
+androidx-media3-database = { group = "androidx.media3", name = "media3-database", version.ref = "media3" }
+
+# FTP 客户端（Apache 2.0）
+commons-net = { group = "commons-net", name = "commons-net", version.ref = "commonsNet" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

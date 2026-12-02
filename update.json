@@ -1,0 +1,4 @@
+{
+  "server": "https://music.tryt.com.cn",
+  "note": "简音 App 检查更新时读取这个文件得到官网地址。换域名时只改 server 这一行并推送到 GitHub 即可，用户不用设置。"
+}

@@ -28,6 +28,8 @@ fun SpectrumBars(
     modifier: Modifier = Modifier,
     /** 显示几根：5 = 每个频段一根；3 = 低/中/高（相邻频段取较大值） */
     barCount: Int = SpectrumProcessor.BANDS,
+    /** 条与条之间的空隙占总宽的比例；越大条越细 */
+    gapRatio: Float = 0.12f,
 ) {
     val count = barCount.coerceIn(1, SpectrumProcessor.BANDS)
     val bars = remember(count) { mutableStateListOf(*Array(count) { MIN_BAR }) }
@@ -62,7 +64,7 @@ fun SpectrumBars(
 
     Canvas(modifier) {
         val n = bars.size
-        val gap = size.width * 0.12f
+        val gap = size.width * gapRatio
         val barWidth = (size.width - gap * (n - 1)) / n
         val radius = CornerRadius(barWidth / 2, barWidth / 2)
         for (i in 0 until n) {

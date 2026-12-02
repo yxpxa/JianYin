@@ -37,6 +37,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.yang.jianyin.ai.SecretStore
+import com.yang.jianyin.data.Track
+import com.yang.jianyin.ftp.FtpMedia
+import com.yang.jianyin.ftp.FtpServerStore
+import com.yang.jianyin.ftp.RemoteTrackRepository
 
 class JianYinApp : Application() {
 
@@ -115,8 +120,34 @@ class AppContainer(context: Context) {
         appScope.launch { player.state.collect { if (it.isPlaying) exit.disarm() } }
         appScope.launch { exit.exitRequests.collect { player.disconnect() } }
     }
+    // ---- FTP 音乐 ----
+    private val secrets = SecretStore(appContext)
+
+    /** FTP 服务器（密码加密保存） */
+    val ftpServers = FtpServerStore(database, secrets)
+
+    /** FTP 播放缓存和数据源 */
+    val ftpMedia = FtpMedia(appContext, servers = { ftpServers.get(it) }, onlineOnly = { settings.ftpOnlineOnly.value })
+
+    /** FTP 上浏览过的歌（负数 id），和本地歌曲一样能播放、收藏、加歌单 */
+    val remoteTracks = RemoteTrackRepository(appContext, database, ftpServers, ftpMedia, appScope).also { remote ->
+        Track.remoteUri = { remote.uri(it) }
+        ftpMedia.versionOf = { remote.versionOf(it) }
+        ArtworkLoader.remoteLookup = { remote.tracks.value[it] }
+        ArtworkLoader.remoteArtwork = { remote.artworkFile(it) }
+        remote.onArtworkSaved = { id -> appScope.launch(Dispatchers.Main) { ArtworkLoader.invalidateTrack(id) } }
+        remote.onTrackUpdated = { t -> appScope.launch(Dispatchers.Main) { player.updateTrack(t) } }
+        appScope.launch(Dispatchers.IO) {
+            runCatching { ftpServers.load() }
+            runCatching { remote.load() }
+        }
+    }
+
     val audioEffects = AudioEffects(settings)
-    val lyrics = LyricsRepository(appContext, settings)
+    val lyrics = LyricsRepository(appContext, settings).also { repo ->
+        // FTP 歌曲：同目录的同名 .lrc
+        repo.remoteLyrics = { track -> remoteTracks.readSidecarLyrics(track) }
+    }
 
     /** 歌词搜索（后台增量建索引） */
     val lyricsSearch = LyricsSearch(LyricsIndexDao(database), lyrics, library.tracks, appScope)
@@ -127,11 +158,12 @@ class AppContainer(context: Context) {
     /** 在线封面（歌曲没有内嵌封面时，播放页自动下载） */
     val onlineArtwork = OnlineArtwork(appContext).also { online ->
         ArtworkLoader.online = online
+        // 注意返回同一个列表对象：ArtworkLoader 按对象是否变化决定要不要重建索引
         ArtworkLoader.tracksProvider = { library.allTracks.value }
         ArtworkLoader.downloadEnabled = { settings.onlineArtwork.value }
         // 通知栏、锁屏：手动更换的或在线下载的封面
         NotificationArtwork.provider = { track ->
-            (online.customFile(track) ?: online.cachedFile(track))?.let { f ->
+            (online.customFile(track) ?: remoteTracks.artworkFile(track.id) ?: online.cachedFile(track))?.let { f ->
                 // 带上修改时间：换了封面地址也跟着变，通知栏不会继续用旧图的缓存
                 Uri.fromFile(f).buildUpon().appendQueryParameter("v", f.lastModified().toString()).build()
             }
@@ -139,7 +171,7 @@ class AppContainer(context: Context) {
         // 封面变了：更新播放列表里这首歌，通知栏和锁屏的封面随之更新（不中断播放）
         ArtworkLoader.onCoverChanged = { id ->
             appScope.launch(Dispatchers.Main) {
-                library.allTracks.value.firstOrNull { it.id == id }?.let { player.updateTrack(it) }
+                (library.allTracks.value.firstOrNull { it.id == id } ?: remoteTracks.tracks.value[id])?.let { player.updateTrack(it) }
             }
         }
     }
@@ -147,7 +179,7 @@ class AppContainer(context: Context) {
     /** AI（DeepSeek）：默认关闭，在设置里开启并填写 Key 后才会联网 */
     val aiSettings = AiSettings(appContext)
     val deepSeek = DeepSeekClient(aiSettings)
-    val ai = AiService(deepSeek, AiDao(database), appScope)
+    val ai = AiService(deepSeek, AiDao(database), appScope).also { it.introPrompt = { settings.aiIntroPrompt.value } }
 
     /** AI 播客：DeepSeek 写剧本 + 火山引擎语音播客合成，默认关闭 */
     val aiPodcast = AiPodcast(

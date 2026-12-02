@@ -23,7 +23,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +43,14 @@ import com.yang.jianyin.data.QueueSource
 import com.yang.jianyin.data.Track
 import com.yang.jianyin.ui.MainViewModel
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.IconButton
+
+/** 宫格模式每行几首 */
+const val GRID_COLUMNS = 3
 
 /**
  * 通用歌曲列表：歌曲页、我喜欢、最近播放、歌单详情、搜索结果都用它。
@@ -63,6 +70,8 @@ fun TrackList(
     extraLines: Map<Long, String> = emptyMap(),
     /** 在某首歌上方插入一个小标题（歌曲 id → 标题），用来把列表分成几段 */
     labelsBefore: Map<Long, String> = emptyMap(),
+    /** 宫格显示：每行 3 首，正方形封面 + 歌名；长按出菜单 */
+    grid: Boolean = false,
 ) {
     val playerState by vm.playerState.collectAsStateWithLifecycle()
     val favorites by vm.favoriteIds.collectAsStateWithLifecycle()
@@ -84,15 +93,95 @@ fun TrackList(
     val currentIndex = remember(tracks, playerState.currentTrackId) {
         tracks.indexOfFirst { it.id == playerState.currentTrackId }
     }
+    // 宫格模式按行（每行 3 首）排；列表模式每行 1 首
+    val perRow = if (grid) GRID_COLUMNS else 1
+    val rows = remember(tracks, grid) { if (grid) tracks.chunked(GRID_COLUMNS) else emptyList() }
+    val rowCount = if (grid) rows.size else tracks.size
     // 正在播放的歌在这个列表里、但不在屏幕上时，显示"定位"按钮
-    val showLocate by remember(currentIndex, tracks.size) {
+    val showLocate by remember(currentIndex, rowCount, perRow) {
         derivedStateOf {
             if (currentIndex < 0) return@derivedStateOf false
             val info = listState.layoutInfo
-            val headerCount = info.totalItemsCount - tracks.size
-            val target = currentIndex + headerCount
+            val headerCount = info.totalItemsCount - rowCount
+            val target = currentIndex / perRow + headerCount
             info.visibleItemsInfo.none { it.index == target }
         }
+    }
+
+    // 每首歌的 ⋮ 菜单（列表和宫格共用）
+    val menuFor: @Composable ColumnScope.(Track, () -> Unit) -> Unit = { track, close ->
+        val isFavorite = track.id in favorites
+        DropdownMenuItem(
+            text = { Text(if (isFavorite) "取消喜欢" else "加入我喜欢") },
+            onClick = {
+                close()
+                vm.toggleFavorite(track.id)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("下一首播放") },
+            onClick = {
+                close()
+                vm.playNext(track)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("添加到播放队列") },
+            onClick = {
+                close()
+                vm.addToQueue(track)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("添加到歌单…") },
+            onClick = {
+                close()
+                addTarget = listOf(track.id)
+            },
+        )
+        extraMenuItems?.invoke(this, track, close)
+        if (aiConfig.enabled) {
+            DropdownMenuItem(
+                text = { Text("AI 介绍") },
+                onClick = {
+                    close()
+                    introFor = track
+                },
+            )
+        }
+        if (podcastConfig.enabled) {
+            val muted = track.id in podcastMuted
+            DropdownMenuItem(
+                text = { Text(if (muted) "恢复 $PODCAST_NAME" else "不播 $PODCAST_NAME") },
+                onClick = {
+                    close()
+                    vm.setPodcastMuted(track, !muted)
+                },
+            )
+        }
+        DropdownMenuItem(
+            text = { Text("均衡器…") },
+            onClick = {
+                close()
+                eqFor = track
+            },
+        )
+        if (!track.isRemote) {
+            DropdownMenuItem(
+                text = { Text("编辑歌曲信息") },
+                onClick = {
+                    close()
+                    editFor = track
+                },
+            )
+        }
+        DropdownMenuItem(
+            text = { Text("歌曲详情") },
+            onClick = {
+                close()
+                detailsFor = track
+            },
+        )
     }
 
     Box(modifier.fillMaxSize()) {
@@ -102,93 +191,44 @@ fun TrackList(
         contentPadding = contentPadding,
     ) {
         header?.invoke(this)
-        items(tracks, key = { it.id }) { track ->
-            val isFavorite = track.id in favorites
-            Column {
-                labelsBefore[track.id]?.let { label ->
-                    Text(
-                        label,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                    )
+        if (grid) {
+            items(rows, key = { "row_" + it.first().id }) { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    row.forEach { track ->
+                        TrackGridCell(
+                            track = track,
+                            isCurrent = track.id == playerState.currentTrackId,
+                            isFavorite = track.id in favorites,
+                            onClick = { vm.play(track, tracks, source) },
+                            modifier = Modifier.weight(1f),
+                        ) { close -> menuFor(track, close) }
+                    }
+                    repeat(GRID_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                TrackRow(
-                    track = track,
-                    isCurrent = track.id == playerState.currentTrackId,
-                    isFavorite = isFavorite,
-                    onClick = { vm.play(track, tracks, source) },
-                    extraLine = extraLines[track.id],
-                ) { close ->
-                    DropdownMenuItem(
-                        text = { Text(if (isFavorite) "取消喜欢" else "加入我喜欢") },
-                        onClick = {
-                            close()
-                            vm.toggleFavorite(track.id)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("下一首播放") },
-                        onClick = {
-                            close()
-                            vm.playNext(track)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("添加到播放队列") },
-                        onClick = {
-                            close()
-                            vm.addToQueue(track)
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("添加到歌单…") },
-                        onClick = {
-                            close()
-                            addTarget = listOf(track.id)
-                        },
-                    )
-                    extraMenuItems?.invoke(this, track, close)
-                    if (aiConfig.enabled) {
-                        DropdownMenuItem(
-                            text = { Text("AI 介绍") },
-                            onClick = {
-                                close()
-                                introFor = track
-                            },
+            }
+        } else {
+            items(tracks, key = { it.id }) { track ->
+                Column {
+                    labelsBefore[track.id]?.let { label ->
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
                         )
                     }
-                    if (podcastConfig.enabled) {
-                        val muted = track.id in podcastMuted
-                        DropdownMenuItem(
-                            text = { Text(if (muted) "恢复 $PODCAST_NAME" else "不播 $PODCAST_NAME") },
-                            onClick = {
-                                close()
-                                vm.setPodcastMuted(track, !muted)
-                            },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("均衡器…") },
-                        onClick = {
-                            close()
-                            eqFor = track
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("编辑歌曲信息") },
-                        onClick = {
-                            close()
-                            editFor = track
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("歌曲详情") },
-                        onClick = {
-                            close()
-                            detailsFor = track
-                        },
-                    )
+                    TrackRow(
+                        track = track,
+                        isCurrent = track.id == playerState.currentTrackId,
+                        isFavorite = track.id in favorites,
+                        onClick = { vm.play(track, tracks, source) },
+                        extraLine = extraLines[track.id],
+                    ) { close -> menuFor(track, close) }
                 }
             }
         }
@@ -205,9 +245,10 @@ fun TrackList(
         SmallFloatingActionButton(
             onClick = {
                 scope.launch {
-                    val headerCount = listState.layoutInfo.totalItemsCount - tracks.size
+                    val headerCount = listState.layoutInfo.totalItemsCount - rowCount
                     // 滚到当前歌曲，并让它大致在屏幕中间偏上
-                    listState.animateScrollToItem((currentIndex + headerCount - 3).coerceAtLeast(0))
+                    val back = if (grid) 1 else 3
+                    listState.animateScrollToItem((currentIndex / perRow + headerCount - back).coerceAtLeast(0))
                 }
             },
             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -257,28 +298,19 @@ fun TrackList(
     }
 }
 
-/** 列表顶部的"播放全部"按钮（可选"随机播放"） */
-fun LazyListScope.playAllHeader(count: Int, onShuffle: (() -> Unit)? = null, onPlayAll: () -> Unit) {
+/**
+ * 列表顶部一行：[播放] 共 N 首 …… [列表][宫格]。
+ * [grid] 为 null 时不显示列表/宫格切换（最近播放、歌单详情等）。
+ */
+fun LazyListScope.playAllHeader(
+    count: Int,
+    grid: Boolean? = null,
+    onGridChange: (Boolean) -> Unit = {},
+    onPlayAll: () -> Unit,
+) {
     item(key = "play_all_header") {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FilledTonalButton(onClick = onPlayAll, enabled = count > 0) {
-                Icon(painterResource(R.drawable.ic_play), contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("播放全部")
-            }
-            if (onShuffle != null) {
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = onShuffle, enabled = count > 1) {
-                    Icon(painterResource(R.drawable.ic_shuffle), contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("随机")
-                }
-            }
+        ListHeaderRow(grid = grid, onGridChange = onGridChange) {
+            CompactTonalButton(icon = R.drawable.ic_play, label = "播放", enabled = count > 0, onClick = onPlayAll)
             Spacer(Modifier.width(12.dp))
             Text(
                 "共 $count 首",
@@ -286,5 +318,54 @@ fun LazyListScope.playAllHeader(count: Int, onShuffle: (() -> Unit)? = null, onP
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** 列表顶部一行的骨架：左边放按钮，右边是列表/宫格切换 */
+@Composable
+fun ListHeaderRow(
+    grid: Boolean?,
+    onGridChange: (Boolean) -> Unit,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+        Spacer(Modifier.weight(1f))
+        if (grid != null) {
+            ViewModeButton(R.drawable.ic_view_list, "列表显示", selected = !grid) { onGridChange(false) }
+            ViewModeButton(R.drawable.ic_grid_view, "宫格显示", selected = grid) { onGridChange(true) }
+        }
+    }
+}
+
+/** 列表顶部的小号按钮（播放、新建歌单、自动歌单） */
+@Composable
+fun CompactTonalButton(icon: Int, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+        modifier = Modifier.heightIn(min = 36.dp),
+    ) {
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label)
+    }
+}
+
+@Composable
+private fun ViewModeButton(icon: Int, label: String, selected: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        Icon(
+            painterResource(icon),
+            contentDescription = label,
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.size(22.dp),
+        )
     }
 }

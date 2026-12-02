@@ -53,9 +53,11 @@ fun AlbumArt(
     modifier: Modifier = Modifier,
     large: Boolean = false,
     cornerRadius: Dp = 8.dp,
+    /** 指定解码尺寸（宫格用中等尺寸）；null 时按 [large] 选 */
+    pixels: Int? = null,
 ) {
     val context = LocalContext.current
-    val sizePx = if (large) ArtworkLoader.LARGE_PX else ArtworkLoader.SMALL_PX
+    val sizePx = pixels ?: if (large) ArtworkLoader.LARGE_PX else ArtworkLoader.SMALL_PX
     // 有新封面下载完成时 +1，让各处（迷你播放条、列表）重新读取
     val version by ArtworkLoader.version.collectAsState()
     // 记下图片属于哪首歌：切歌时 produceState 会沿用上一个值，
@@ -107,6 +109,7 @@ fun AlbumArt(
 object ArtworkLoader {
     const val SMALL_PX = 192
     const val LARGE_PX = 800
+    const val MEDIUM_PX = 400
 
     private val smallCache = LruCache<Long, ImageBitmap>(200)
     private val largeCache = LruCache<Long, ImageBitmap>(4)
@@ -131,8 +134,13 @@ object ArtworkLoader {
     @Volatile
     private var lookupMap: Map<Long, Track> = emptyMap()
 
+    /** FTP 歌曲（负数 id）按 id 查（由 AppContainer 设置） */
+    @Volatile
+    var remoteLookup: (Long) -> Track? = { null }
+
     /** 按 id 找歌曲（歌曲列表变了才重建索引） */
     private fun trackLookup(id: Long): Track? {
+        if (id < 0) return remoteLookup(id)
         val list = tracksProvider()
         if (list !== lookupSource) {
             lookupMap = list.associateBy { it.id }
@@ -178,7 +186,7 @@ object ArtworkLoader {
             // 1. 歌曲文件内嵌的封面
             if (bitmap == null && trackId !in noEmbedded) {
                 bitmap = runCatching { decodeEmbedded(context, trackId, sizePx) }.getOrNull()
-                if (bitmap == null) noEmbedded += trackId
+                if (bitmap == null && trackId >= 0) noEmbedded += trackId // FTP 歌曲的封面可能稍后才读到
             }
 
             // 2. 以前下载过的
@@ -254,7 +262,12 @@ object ArtworkLoader {
         _version.value += 1
     }
 
+    /** FTP 歌曲读到的内嵌封面文件（由 AppContainer 设置） */
+    @Volatile
+    var remoteArtwork: (Long) -> File? = { null }
+
     private fun decodeEmbedded(context: Context, trackId: Long, sizePx: Int): Bitmap? {
+        if (trackId < 0) return remoteArtwork(trackId)?.let { decodeFile(it, sizePx) }
         val uri = Track.contentUriOf(trackId)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // Android 10+：系统直接提供缩略图（取自内嵌封面）

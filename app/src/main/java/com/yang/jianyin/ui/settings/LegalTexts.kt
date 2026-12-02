@@ -6,9 +6,9 @@ internal object LegalTexts {
     val PRIVACY: String = """
 # 简音隐私政策
 
-生效日期：2026 年 11 月 28 日
+生效日期：2026 年 12 月 2 日
 
-简音是一款本地音乐播放器，只播放你手机里已有的音乐文件。简音不需要注册或登录，没有自己的用户服务器，不收集、不上传你的个人信息。本政策说明简音在手机上会用到哪些数据、什么时候会联网、联网时发送什么。
+简音是一款本地音乐播放器，只播放你手机里已有的音乐文件。简音不需要注册或登录，没有用户账号系统，除你主动"检查更新"时发送的设备信息（见第三节）外，不收集、不上传你的个人信息。本政策说明简音在手机上会用到哪些数据、什么时候会联网、联网时发送什么。
 
 ## 一、简音保存在手机上的数据
 
@@ -20,6 +20,8 @@ internal object LegalTexts {
 - 下载的歌词和封面缓存、AI 介绍和 AI 播客的缓存
 - 各项设置，包括均衡器、排除的文件夹等
 - 你填写的 DeepSeek / 火山引擎 API Key：使用 Android 系统密钥库（Android Keystore）加密后保存
+- 你添加的 FTP 服务器地址、用户名；FTP 密码同样用 Android 系统密钥库加密后保存
+- 播放 FTP 上的歌曲时产生的缓存（可在设置中清除）
 
 ## 二、简音使用的权限
 
@@ -28,6 +30,7 @@ internal object LegalTexts {
 - 前台服务、唤醒锁：锁屏或切到后台时继续播放
 - 修改音频设置（MODIFY_AUDIO_SETTINGS）：使用均衡器、低音增强和音量均衡
 - 网络（INTERNET）：仅用于下面第三节列出的功能
+- 安装应用（REQUEST_INSTALL_PACKAGES）：检查更新下载新版后，交给系统安装器安装；第一次会由你在系统设置里允许
 - 忽略电池优化：只有你在设置里主动点击时才会向系统申请，用于减少后台播放被系统中断
 
 从相册选择封面、选择歌词文件夹、删除重复歌曲文件时，使用的是系统提供的选择或确认窗口，简音只能访问你选中的内容。
@@ -40,6 +43,8 @@ internal object LegalTexts {
 - 在线封面（可在设置中关闭）：向 iTunes Search（Apple）、Deezer、MusicBrainz / Cover Art Archive 发送歌名、歌手和专辑
 - AI 文字（默认关闭，需要你填写自己的 DeepSeek API Key）：向 DeepSeek 发送歌名、歌手、专辑、已有标签，以及你输入的歌单需求
 - AI 播客（默认关闭，需要你开启）：向 DeepSeek 发送歌名、歌手、专辑以生成节目文字；向你选择的语音服务（火山引擎豆包语音或 DeepSeek 语音）发送节目文字以合成语音
+- FTP 音乐（需要你添加服务器）：连接你自己填写的 FTP 服务器（如家里的 NAS），用你填写的用户名和密码登录、读取音乐文件。简音不会把这些信息发给其他任何地方。未开启加密（FTPS）时，FTP 协议本身以明文传输用户名、密码和文件内容，建议只在家庭局域网内使用，或在服务器上开启 FTPS
+- 检查更新（只在你点击"检查更新""下载并安装"时）：先从 GitHub（或 jsDelivr 镜像）读取简音官方网站的地址（默认 music.tryt.com.cn），再向官方网站发送当前简音版本、手机品牌和型号、Android 版本（华为手机另含鸿蒙版本）；下载新版时另发送要下载的版本号和下载来源。官方网站连不上时，改为访问 GitHub 查询和下载（可能经过第三方 GitHub 加速镜像），GitHub 和镜像只收到普通的网页请求。下载的安装包会核对 SHA-256，对不上的不会安装
 
 和任何网络请求一样，这些服务可以看到你的网络 IP 地址。它们如何处理数据，以各自的隐私政策为准。AI 服务的费用由你和服务商直接结算，简音不经手。
 
@@ -47,11 +52,13 @@ internal object LegalTexts {
 
 - 不包含广告、统计分析、崩溃上报或任何第三方追踪 SDK
 - 不读取通讯录、短信、位置、相机、麦克风
-- 不在后台私自联网
+- 不在后台私自联网，不会自动检查更新
 
 ## 五、官方网站
 
 在简音官方网站下载安装包时，为了统计下载次数并防止重复计数，网站服务器会记录下载时间和经过加密处理（加盐哈希）的 IP 地址摘要，不保存原始 IP，记录在 90 天后自动删除。网站不使用 Cookie 追踪访客。
+
+简音 App 检查更新、下载新版时，网站会保存上面第三节所列的版本和设备信息，以及请求时间和你的 IP 地址，用于了解各版本的使用和更新情况、排查更新失败的问题。这些记录不会公开或提供给他人，180 天后自动删除；如需提前删除，请发邮件告知。
 
 在官方网站提交问题反馈或功能建议时，网站会保存你填写的内容、选填的简音版本、手机型号和联系方式，以及提交时间和加盐哈希后的 IP 摘要（只用于防止重复刷屏）。这些信息只用于改进简音和回复你，不会公开或提供给他人；如需删除你提交的反馈，请发邮件告知。
 
@@ -122,7 +129,8 @@ internal object LegalTexts {
 - Kotlin 标准库、kotlinx.coroutines（JetBrains）：Apache License 2.0
 - AndroidX Core、Activity、Lifecycle（Google）：Apache License 2.0
 - Jetpack Compose UI、Material 3（Google）：Apache License 2.0
-- AndroidX Media3 ExoPlayer、Media3 Session（Google）：Apache License 2.0
+- AndroidX Media3 ExoPlayer、Media3 Session、Media3 DataSource / Database（Google）：Apache License 2.0
+- Apache Commons Net（Apache 软件基金会，FTP 客户端）：Apache License 2.0
 - Guava（Google，Media3 的依赖）：Apache License 2.0
 - Material Design 图标（Google）：Apache License 2.0
 
@@ -137,6 +145,7 @@ internal object LegalTexts {
 - MusicBrainz、Cover Art Archive
 - DeepSeek（AI 文字、DeepSeek 语音）
 - 火山引擎豆包语音（AI 播客语音合成）
+- 简音官方网站、GitHub Release（检查更新、下载新版；GitHub 连不上时可能经过第三方加速镜像 ghfast.top、gh-proxy.com，下载后核对 SHA-256）
 
 ## Apache License 2.0 全文
 Apache License

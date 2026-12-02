@@ -66,7 +66,8 @@ class LoudnessNormalizer(
         val id = p.currentMediaItem?.mediaId?.toLongOrNull()
         currentId = id
         rampJob?.cancel()
-        if (id == null || !settings.loudnessNormalize.value) {
+        // FTP 歌曲不测量（要把整首下载下来解码，太费流量），按原音量播放
+        if (id == null || id < 0 || !settings.loudnessNormalize.value) {
             apply(0f)
             return
         }
@@ -82,7 +83,7 @@ class LoudnessNormalizer(
         // 顺便提前算下一首，切过去时就能直接用
         val nextIndex = p.nextMediaItemIndex
         if (nextIndex != androidx.media3.common.C.INDEX_UNSET) {
-            p.getMediaItemAt(nextIndex).mediaId.toLongOrNull()?.let { nextId ->
+            p.getMediaItemAt(nextIndex).mediaId.toLongOrNull()?.takeIf { it > 0 }?.let { nextId ->
                 if (cached(nextId) == null) analyze(nextId) {}
             }
         }

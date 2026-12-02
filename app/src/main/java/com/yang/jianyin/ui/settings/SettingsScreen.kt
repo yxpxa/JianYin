@@ -179,6 +179,7 @@ fun SettingsScreen(
     val wiredControl by vm.wiredControl.collectAsStateWithLifecycle()
     val bluetoothLyrics by vm.bluetoothLyrics.collectAsStateWithLifecycle()
     val spectrumEnabled by vm.spectrumEnabled.collectAsStateWithLifecycle()
+
     val excludedFolders by vm.excludedFolders.collectAsStateWithLifecycle()
     var showExcluded by remember { mutableStateOf(false) }
     var downloadedArtwork by remember { mutableIntStateOf(0) }
@@ -432,6 +433,8 @@ fun SettingsScreen(
             SectionTitle("关于")
             SettingItem("使用说明", onClick = onOpenHelp)
             SettingItem("关于简音", value = "v${BuildConfig.VERSION_NAME}", onClick = { onOpenLegal(LegalDoc.ABOUT) })
+            SettingItem("检查更新", value = "当前 v${BuildConfig.VERSION_NAME}", onClick = vm::checkUpdate)
+
             // 三个协议并排放在最后一行，均匀分布
             Row(
                 modifier = Modifier
@@ -448,6 +451,7 @@ fun SettingsScreen(
         }
     }
 
+    UpdateDialog(vm)
     if (showThemePicker) {
         ThemeDialog(
             current = AppTheme.fromId(themeMode),

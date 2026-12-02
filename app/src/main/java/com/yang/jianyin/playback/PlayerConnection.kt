@@ -108,14 +108,21 @@ class PlayerConnection(private val context: Context) {
         override fun onPlayerError(error: PlaybackException) {
             val c = controller ?: return
             val title = c.currentMediaItem?.mediaMetadata?.title?.toString() ?: "这首歌"
+            // FTP 歌曲（负数 id）多半是网络问题，不是文件坏了
+            val remote = (c.currentMediaItem?.mediaId?.toLongOrNull() ?: 0L) < 0
+            val network = remote || error.errorCode in PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED..PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            val reason = if (network) "连不上 FTP 服务器或网络中断" else "文件可能已被删除或损坏"
             consecutiveErrors++
             if (consecutiveErrors <= MAX_CONSECUTIVE_ERRORS && c.mediaItemCount > 1) {
-                _errors.tryEmit("无法播放「$title」（文件可能已被删除或损坏），已跳到下一首")
+                _errors.tryEmit("无法播放「$title」（$reason），已跳到下一首")
                 if (c.hasNextMediaItem()) c.seekToNextMediaItem() else c.seekToDefaultPosition(0)
                 c.prepare()
                 c.play()
             } else {
-                _errors.tryEmit("无法播放「$title」，文件可能已被删除或损坏。可以在设置里重新扫描")
+                _errors.tryEmit(
+                    if (network) "无法播放「$title」：$reason，请检查网络和服务器后再试"
+                    else "无法播放「$title」，$reason。可以在设置里重新扫描",
+                )
                 consecutiveErrors = 0
             }
         }

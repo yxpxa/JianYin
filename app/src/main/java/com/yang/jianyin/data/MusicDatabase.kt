@@ -143,6 +143,43 @@ class MusicDatabase(context: Context) :
                 db.execSQL("UPDATE playlists SET sort_order = id")
             }
 
+            // v9 —— 1.3.0：FTP 服务器和 FTP 上的歌曲（歌曲 id 用负数：-remote_tracks.id，和系统媒体库的正数 id 不冲突）
+            9 -> {
+                db.execSQL(
+                    """
+                    CREATE TABLE ftp_servers (
+                        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name       TEXT    NOT NULL,
+                        host       TEXT    NOT NULL,
+                        port       INTEGER NOT NULL DEFAULT 21,
+                        username   TEXT    NOT NULL DEFAULT '',
+                        security   INTEGER NOT NULL DEFAULT 0,  -- 0 不加密 / 1 显式 FTPS / 2 隐式 FTPS
+                        trust_all  INTEGER NOT NULL DEFAULT 1,  -- FTPS 时信任自签名证书（NAS 常用）
+                        encoding   TEXT    NOT NULL DEFAULT '', -- 空 = 自动（UTF-8，服务器不支持时用 GBK）
+                        root_path  TEXT    NOT NULL DEFAULT '/',
+                        created_at INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE remote_tracks (
+                        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                        server_id   INTEGER NOT NULL REFERENCES ftp_servers(id) ON DELETE CASCADE,
+                        path        TEXT    NOT NULL,
+                        title       TEXT    NOT NULL,
+                        artist      TEXT,
+                        album       TEXT,
+                        duration_ms INTEGER NOT NULL DEFAULT 0,
+                        size        INTEGER NOT NULL DEFAULT 0,
+                        modified    INTEGER NOT NULL DEFAULT 0,
+                        tagged      INTEGER NOT NULL DEFAULT 0,  -- 1 = 已读过文件里的标签
+                        UNIQUE(server_id, path)
+                    )
+                    """.trimIndent(),
+                )
+            }
+
             // v8 —— 1.1.0：歌词搜索索引（只收录本地能读到的歌词：.lrc、歌词文件夹、已下载、内嵌）
             8 -> {
                 db.execSQL(
@@ -177,6 +214,6 @@ class MusicDatabase(context: Context) :
 
     companion object {
         private const val NAME = "jianyin.db"
-        const val VERSION = 8
+        const val VERSION = 9
     }
 }

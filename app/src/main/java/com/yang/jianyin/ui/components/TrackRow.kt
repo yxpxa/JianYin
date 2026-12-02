@@ -29,6 +29,13 @@ import androidx.compose.ui.unit.dp
 import com.yang.jianyin.R
 import com.yang.jianyin.data.Track
 import com.yang.jianyin.util.formatDuration
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 
 /**
  * 歌曲列表的一行。正在播放的那首用主题色高亮，收藏的歌显示小红心。
@@ -114,5 +121,79 @@ fun TrackRow(
         } else {
             Spacer(Modifier.width(12.dp))
         }
+    }
+}
+
+/**
+ * 宫格模式的一格：正方形封面 + 歌名 + 歌手。点击播放，长按弹出菜单。
+ * 正在播放的那首封面上有主题色描边，歌名用主题色。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TrackGridCell(
+    track: Track,
+    isCurrent: Boolean,
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    menuContent: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var menuOpen by remember { mutableStateOf(false) }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = onClick, onLongClickLabel = "更多", onLongClick = { menuOpen = true }),
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f),
+        ) {
+            AlbumArt(
+                trackId = track.id,
+                size = maxWidth,
+                cornerRadius = 10.dp,
+                pixels = ArtworkLoader.MEDIUM_PX,
+                modifier = if (isCurrent) {
+                    Modifier.border(2.dp, colors.primary, RoundedCornerShape(10.dp))
+                } else {
+                    Modifier
+                },
+            )
+            if (isFavorite) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_favorite),
+                    contentDescription = "已喜欢",
+                    tint = colors.error,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(14.dp),
+                )
+            }
+            Box(Modifier.align(Alignment.BottomEnd)) {
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    menuContent { menuOpen = false }
+                }
+            }
+        }
+        Text(
+            text = track.title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (isCurrent) FontWeight.SemiBold else null,
+            color = if (isCurrent) colors.primary else colors.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+        )
+        Text(
+            text = track.displayArtist,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 2.dp),
+        )
     }
 }

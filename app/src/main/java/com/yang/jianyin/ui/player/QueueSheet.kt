@@ -41,6 +41,9 @@ import com.yang.jianyin.R
 import com.yang.jianyin.data.Track
 import com.yang.jianyin.ui.MainViewModel
 import kotlinx.coroutines.launch
+import com.yang.jianyin.playback.SpectrumProcessor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /**
  * 播放队列：接下来要播的歌（按实际播放顺序，随机模式下是随机后的顺序）。
@@ -59,6 +62,10 @@ fun QueueSheet(vm: MainViewModel, onDismiss: () -> Unit) {
     val currentPos = queue.items.indexOfFirst { it.first == queue.currentIndex }
     val effects by vm.effectsState.collectAsStateWithLifecycle()
     val playerState by vm.playerState.collectAsStateWithLifecycle()
+    val spectrumOn by vm.spectrumEnabled.collectAsStateWithLifecycle()
+    val noAnimations = animationsDisabled()
+    // 正在播放时，当前这首前面显示 3 根细频谱条
+    val spectrum = if (playerState.isPlaying && spectrumOn && !noAnimations) vm.spectrum else null
     var eqFor by remember { mutableStateOf<Track?>(null) }
 
     // 打开时把当前这首放到第二行，前面一首也能看到
@@ -128,6 +135,7 @@ fun QueueSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                         track = trackMap[id],
                         isCurrent = index == queue.currentIndex,
                         isPlayed = currentPos >= 0 && pos < currentPos,
+                        spectrum = spectrum,
                         onClick = { vm.playQueueItem(index) },
                         onRemove = { vm.removeQueueItem(index) },
                     )
@@ -146,6 +154,7 @@ private fun QueueRow(
     track: Track?,
     isCurrent: Boolean,
     isPlayed: Boolean,
+    spectrum: SpectrumProcessor?,
     onClick: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -161,12 +170,24 @@ private fun QueueRow(
     ) {
         if (isCurrent) {
             Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) {
-                Icon(
-                    painterResource(R.drawable.ic_play),
-                    contentDescription = "正在播放",
-                    tint = primary,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (spectrum != null) {
+                    SpectrumBars(
+                        spectrum = spectrum,
+                        color = primary,
+                        barCount = 3,
+                        gapRatio = 0.22f,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .semantics { contentDescription = "正在播放" },
+                    )
+                } else {
+                    Icon(
+                        painterResource(R.drawable.ic_play),
+                        contentDescription = "正在播放",
+                        tint = primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         } else {
             Text(

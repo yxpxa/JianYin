@@ -7,7 +7,8 @@
 - Kotlin 标准库、kotlinx.coroutines（JetBrains）：Apache License 2.0
 - AndroidX Core、Activity、Lifecycle（Google）：Apache License 2.0
 - Jetpack Compose UI、Material 3（Google）：Apache License 2.0
-- AndroidX Media3 ExoPlayer、Media3 Session（Google）：Apache License 2.0
+- AndroidX Media3 ExoPlayer、Media3 Session、Media3 DataSource / Database（Google）：Apache License 2.0
+- Apache Commons Net（Apache 软件基金会，FTP 客户端）：Apache License 2.0
 - Guava（Google，Media3 的依赖）：Apache License 2.0
 - Material Design 图标（Google）：Apache License 2.0
 
@@ -22,6 +23,7 @@
 - MusicBrainz、Cover Art Archive
 - DeepSeek（AI 文字、DeepSeek 语音）
 - 火山引擎豆包语音（AI 播客语音合成）
+- 简音官方网站、GitHub Release（检查更新、下载新版；GitHub 连不上时可能经过第三方加速镜像 ghfast.top、gh-proxy.com，下载后核对 SHA-256）
 
 ## Apache License 2.0 全文
 Apache License

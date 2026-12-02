@@ -67,6 +67,8 @@ fun PlaylistScreen(
 
     // ---- 排序模式：在副本上拖动，点"完成"才保存 ----
     var reordering by remember { mutableStateOf(false) }
+    // 歌单详情的列表/宫格（所有歌单共用一个设置）
+    val grid by vm.gridMode("playlist_detail").collectAsStateWithLifecycle()
     val reorderList = remember { mutableStateListOf<Track>() }
 
     fun startReorder() {
@@ -164,8 +166,11 @@ fun PlaylistScreen(
                 vm = vm,
                 contentPadding = padding,
                 source = source,
+                grid = grid,
                 header = {
-                    playAllHeader(tracks.size, onShuffle = { vm.shuffleAll(tracks, source) }) { vm.playAll(tracks, source) }
+                    playAllHeader(tracks.size, grid = grid, onGridChange = { vm.setGridMode("playlist_detail", it) }) {
+                        vm.playAll(tracks, source)
+                    }
                 },
                 extraMenuItems = { track, close ->
                     DropdownMenuItem(

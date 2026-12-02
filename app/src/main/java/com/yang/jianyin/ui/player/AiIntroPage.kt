@@ -36,6 +36,12 @@ import com.yang.jianyin.R
 import com.yang.jianyin.ai.AiIntro
 import com.yang.jianyin.data.Track
 import com.yang.jianyin.ui.MainViewModel
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * 播放页第三页：AI 介绍（歌曲 / 歌手 / 专辑）。
@@ -64,8 +70,11 @@ fun AiIntroPage(
     // 每次 +1 发起一次请求：1 = 生成，>1 = 重新生成（不读缓存）
     var request by remember(track?.id) { mutableIntStateOf(0) }
 
-    // 切歌：先看本地有没有保存过
-    LaunchedEffect(track?.id) {
+    var editingPrompt by remember { mutableStateOf(false) }
+    val introVersion by vm.aiIntroVersion.collectAsStateWithLifecycle()
+
+    // 切歌（或介绍被删除）：先看本地有没有保存过
+    LaunchedEffect(track?.id, introVersion) {
         intro = track?.let { vm.cachedAiIntro(it.id) }
         checked = true
     }
@@ -158,6 +167,8 @@ fun AiIntroPage(
                 Spacer(Modifier.height(16.dp))
                 if (aiReady) {
                     FilledTonalButton(onClick = { request = 1 }, enabled = checked) { Text("生成 AI 介绍") }
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(onClick = { editingPrompt = true }) { Text("调整提示词") }
                 } else {
                     FilledTonalButton(onClick = onOpenAiSettings) { Text("去设置") }
                 }
@@ -168,6 +179,50 @@ fun AiIntroPage(
             }
         }
     }
+    if (editingPrompt) {
+        IntroPromptDialog(vm) { editingPrompt = false }
+    }
+}
+
+/** 修改 AI 介绍的提示词：返回格式固定，不用写；"恢复默认"填回默认提示词 */
+@Composable
+private fun IntroPromptDialog(vm: MainViewModel, onDismiss: () -> Unit) {
+    val saved by vm.aiIntroPrompt.collectAsStateWithLifecycle()
+    var text by remember { mutableStateOf(saved ?: vm.defaultAiIntroPrompt) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("AI 介绍提示词") },
+        text = {
+            Column {
+                Text(
+                    "告诉 AI 怎么写介绍，比如语气、长短、侧重点。返回格式会自动加上，不用写；改完对之后新生成的介绍生效。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(4000) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp, max = 360.dp),
+                    textStyle = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                vm.setAiIntroPrompt(text)
+                onDismiss()
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { text = vm.defaultAiIntroPrompt }) { Text("恢复默认") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        },
+    )
 }
 
 /** 一段介绍：小标题 + 正文。正文和歌词一样 16sp，1.5 倍行距，两端对齐 */

@@ -126,7 +126,8 @@ fun NowPlayingScreen(
     var introRequested by remember { mutableStateOf(false) }
     // 当前歌已有 AI 介绍时，菜单项改为"重新生成 AI 介绍"
     var introExists by remember(state.currentTrackId) { mutableStateOf(false) }
-    LaunchedEffect(state.currentTrackId) {
+    val introVersion by vm.aiIntroVersion.collectAsStateWithLifecycle()
+    LaunchedEffect(state.currentTrackId, introVersion) {
         introExists = state.currentTrackId?.let { runCatching { vm.cachedAiIntro(it) }.getOrNull() } != null
     }
     var showTagEditor by remember { mutableStateOf(false) }
@@ -341,6 +342,16 @@ fun NowPlayingScreen(
                                 },
                                 enabled = trackId != null,
                             )
+                            if (introExists && trackId != null) {
+                                DropdownMenuItem(
+                                    text = { Text("删除 AI 介绍") },
+                                    leadingIcon = { Icon(painterResource(R.drawable.ic_delete), contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        vm.deleteAiIntro(trackId)
+                                    },
+                                )
+                            }
                         }
                         if (aiConfig.enabled) {
                             DropdownMenuItem(

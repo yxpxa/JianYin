@@ -44,6 +44,7 @@ import com.yang.jianyin.ui.settings.SettingsScreen
 import com.yang.jianyin.ui.player.QueueSheet
 import kotlinx.coroutines.launch
 import com.yang.jianyin.ui.player.animationsDisabled
+import com.yang.jianyin.ui.ftp.FtpScreen
 
 /** App 里的页面 */
 sealed interface Screen {
@@ -55,6 +56,7 @@ sealed interface Screen {
     data object Duplicates : Screen
     data object Help : Screen
     data object PodcastCache : Screen
+    data object Ftp : Screen
     data class Legal(val doc: LegalDoc) : Screen
     data class Playlist(val id: Long) : Screen
     /** 已下载的封面和歌词；tab 0 = 封面，1 = 歌词 */
@@ -70,6 +72,7 @@ private fun Screen.encode(): String = when (this) {
     Screen.Duplicates -> "duplicates"
     Screen.Help -> "help"
     Screen.PodcastCache -> "podcast_cache"
+    Screen.Ftp -> "ftp"
     is Screen.Playlist -> "playlist:$id"
     is Screen.Downloads -> "downloads:$tab"
     is Screen.Legal -> "legal:${doc.name}"
@@ -83,6 +86,7 @@ private fun decodeScreen(value: String): Screen = when {
     value == "duplicates" -> Screen.Duplicates
     value == "help" -> Screen.Help
     value == "podcast_cache" -> Screen.PodcastCache
+    value == "ftp" -> Screen.Ftp
     value.startsWith("legal:") -> LegalDoc.entries.firstOrNull { it.name == value.substringAfter(':') }?.let { Screen.Legal(it) } ?: Screen.Home
     value.startsWith("downloads:") -> Screen.Downloads(value.substringAfter(':').toIntOrNull() ?: 0)
     value.startsWith("playlist:") -> value.substringAfter(':').toLongOrNull()?.let { Screen.Playlist(it) } ?: Screen.Home
@@ -164,6 +168,13 @@ fun AppRoot() {
                     onOpenSettings = { navigate(Screen.Settings) },
                     onOpenPlaylist = { id -> navigate(Screen.Playlist(id)) },
                     onOpenAiPlaylist = { navigate(Screen.AiPlaylist) },
+                    onOpenFtp = { navigate(Screen.Ftp) },
+                )
+
+                Screen.Ftp -> FtpScreen(
+                    vm = vm,
+                    bottomBar = miniPlayer,
+                    onBack = ::back,
                 )
 
                 Screen.Search -> SearchScreen(

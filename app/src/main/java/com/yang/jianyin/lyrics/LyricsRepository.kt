@@ -192,7 +192,12 @@ class LyricsRepository(
         if (edited.isFile) return LocalLyrics(edited.readBytes(), LyricsSource.EDITED)
 
         // 1–2. 本地 .lrc
-        readSibling(track)?.let { return LocalLyrics(it, LyricsSource.LOCAL_FILE) }
+        if (track.isRemote) {
+            // FTP 歌曲：同目录的 .lrc（要联网读服务器）
+            remoteLyrics(track)?.let { return LocalLyrics(it, LyricsSource.LOCAL_FILE) }
+        } else {
+            readSibling(track)?.let { return LocalLyrics(it, LyricsSource.LOCAL_FILE) }
+        }
         readFromFolder(track)?.let { return LocalLyrics(it, LyricsSource.LYRICS_FOLDER) }
 
         // 3. 以前下载过的
@@ -203,7 +208,7 @@ class LyricsRepository(
         }
 
         // 4. 歌曲文件内嵌的歌词
-        EmbeddedLyrics.read(context, track)?.let {
+        if (!track.isRemote) EmbeddedLyrics.read(context, track)?.let {
             return LocalLyrics(it.toByteArray(Charsets.UTF_8), LyricsSource.EMBEDDED)
         }
         return null
@@ -215,6 +220,10 @@ class LyricsRepository(
         val text = runCatching { LrcParser.decode(local.bytes) }.getOrNull() ?: return@withContext null
         runCatching { LrcParser.parse(text) }.getOrNull()
     }
+
+    /** FTP 歌曲同目录的 .lrc（由 AppContainer 设置） */
+    @Volatile
+    var remoteLyrics: (Track) -> ByteArray? = { null }
 
     /** 某首歌的歌词变了（加载到新歌词、修改、删除）时通知歌词搜索索引；null = 现在没有歌词或需要重读 */
     @Volatile

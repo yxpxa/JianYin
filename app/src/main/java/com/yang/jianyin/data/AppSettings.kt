@@ -8,6 +8,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.yang.jianyin.update.AppUpdate
 
 /** 少量键值设置（SharedPreferences）。界面需要实时响应的设置用 StateFlow 暴露。 */
 class AppSettings(context: Context) {
@@ -165,6 +166,58 @@ class AppSettings(context: Context) {
         prefs.edit { putBoolean(KEY_AUTO_SHOW_LYRICS, enabled) }
         _autoShowLyrics.value = enabled
     }
+
+    private val _updateServer = MutableStateFlow(
+        prefs.getString(KEY_UPDATE_SERVER, null)?.takeIf { it.isNotBlank() } ?: AppUpdate.DEFAULT_SERVER,
+    )
+
+    /** 检查更新用的官网地址：上次从 GitHub 的 update.json 读到的，没读到过时为默认的 https://music.tryt.com.cn */
+    val updateServer: StateFlow<String> = _updateServer.asStateFlow()
+
+    /** 记住从 GitHub 读到的地址；设为空恢复默认 */
+    fun setUpdateServer(server: String) {
+        val value = server.trim().trimEnd('/')
+        prefs.edit {
+            if (value.isEmpty() || value == AppUpdate.DEFAULT_SERVER) remove(KEY_UPDATE_SERVER) else putString(KEY_UPDATE_SERVER, value)
+        }
+        _updateServer.value = value.ifEmpty { AppUpdate.DEFAULT_SERVER }
+    }
+
+    private val _aiIntroPrompt = MutableStateFlow(prefs.getString(KEY_AI_INTRO_PROMPT, null))
+
+    /** AI 介绍的自定义提示词；null = 用默认 */
+    val aiIntroPrompt: StateFlow<String?> = _aiIntroPrompt.asStateFlow()
+
+    fun setAiIntroPrompt(prompt: String?) {
+        val value = prompt?.trim()?.takeIf { it.isNotEmpty() }
+        prefs.edit { if (value == null) remove(KEY_AI_INTRO_PROMPT) else putString(KEY_AI_INTRO_PROMPT, value) }
+        _aiIntroPrompt.value = value
+    }
+
+    private val _ftpOnlineOnly = MutableStateFlow(prefs.getBoolean(KEY_FTP_ONLINE_ONLY, false))
+
+    /** FTP 在线播放：直接从服务器读，不在手机上保存缓存（默认关闭，即边播边缓存） */
+    val ftpOnlineOnly: StateFlow<Boolean> = _ftpOnlineOnly.asStateFlow()
+
+    fun setFtpOnlineOnly(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_FTP_ONLINE_ONLY, enabled) }
+        _ftpOnlineOnly.value = enabled
+    }
+
+    // ---- 列表 / 宫格显示（每个标签页单独记） ----
+    private val gridFlows = HashMap<String, MutableStateFlow<Boolean>>()
+
+    /** [page] 是否用宫格显示（"songs""favorites""playlists"） */
+    fun gridMode(page: String): StateFlow<Boolean> = gridFlow(page).asStateFlow()
+
+    fun setGridMode(page: String, grid: Boolean) {
+        prefs.edit { putBoolean(KEY_GRID_PREFIX + page, grid) }
+        gridFlow(page).value = grid
+    }
+
+    @Synchronized
+    private fun gridFlow(page: String): MutableStateFlow<Boolean> =
+        gridFlows.getOrPut(page) { MutableStateFlow(prefs.getBoolean(KEY_GRID_PREFIX + page, false)) }
 
     private val _spectrumEnabled = MutableStateFlow(prefs.getBoolean(KEY_SPECTRUM, true))
 
@@ -346,6 +399,10 @@ class AppSettings(context: Context) {
         private const val KEY_WIRED_CONTROL = "wired_control"
         private const val KEY_BLUETOOTH_LYRICS = "bluetooth_lyrics"
         private const val KEY_SPECTRUM = "spectrum_enabled"
+        private const val KEY_GRID_PREFIX = "grid_mode_"
+        private const val KEY_UPDATE_SERVER = "update_server"
+        private const val KEY_AI_INTRO_PROMPT = "ai_intro_prompt"
+        private const val KEY_FTP_ONLINE_ONLY = "ftp_online_only"
         private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
         private const val KEY_SCAN_RULES_VERSION = "scan_rules_version"
         private const val KEY_SORT_ORDER = "sort_order"

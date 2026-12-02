@@ -4,7 +4,10 @@ import android.content.ContentUris
 import android.net.Uri
 import android.provider.MediaStore
 
-/** 一首歌曲。id 就是系统 MediaStore 里的 _ID，播放时用它拼出 content:// 地址。 */
+/**
+ * 一首歌曲。手机里的歌 id 就是系统 MediaStore 里的 _ID（正数），播放时用它拼出 content:// 地址；
+ * FTP 上的歌 id 是负数，[path] 是 jyftp://服务器id/路径（见 ftp/FtpUris）。
+ */
 data class Track(
     val id: Long,
     val title: String,
@@ -20,7 +23,11 @@ data class Track(
     val dateModified: Long,
 ) {
     val contentUri: Uri
-        get() = contentUriOf(id)
+        get() = if (isRemote) Uri.parse(path) else contentUriOf(id)
+
+    /** FTP 上的歌（不在手机里） */
+    val isRemote: Boolean
+        get() = id < 0
 
     val displayArtist: String
         get() = artist ?: UNKNOWN_ARTIST
@@ -32,7 +39,13 @@ data class Track(
     companion object {
         const val UNKNOWN_ARTIST = "未知歌手"
 
+        /** 歌曲 id → 播放地址；FTP 歌曲（负数 id）通过 [remoteUri] 查 */
         fun contentUriOf(id: Long): Uri =
-            ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+            if (id < 0) remoteUri(id) ?: Uri.EMPTY
+            else ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+
+        /** 由 AppContainer 设置：FTP 歌曲 id → jyftp:// 地址 */
+        @Volatile
+        var remoteUri: (Long) -> Uri? = { null }
     }
 }

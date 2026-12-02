@@ -24,7 +24,8 @@ object TrackDetailsLoader {
             val tags = LinkedHashMap<String, String>()
             var bitrateBps: Long? = null
             val retriever = MediaMetadataRetriever()
-            try {
+            // FTP 歌曲不在这里读文件（要联网），只显示已知信息
+            if (!track.isRemote) try {
                 retriever.setDataSource(context, track.contentUri)
                 val keys = listOf(
                     "专辑艺术家" to MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST,
@@ -43,12 +44,13 @@ object TrackDetailsLoader {
             } finally {
                 runCatching { retriever.release() }
             }
+            if (track.isRemote) runCatching { retriever.release() }
 
             // ---- 采样率与声道（MediaExtractor，所有安卓版本都支持） ----
             var sampleRate: Int? = null
             var channels: Int? = null
             val extractor = MediaExtractor()
-            try {
+            if (!track.isRemote) try {
                 extractor.setDataSource(context, track.contentUri, null)
                 for (i in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(i)
@@ -67,6 +69,7 @@ object TrackDetailsLoader {
             } finally {
                 runCatching { extractor.release() }
             }
+            if (track.isRemote) runCatching { extractor.release() }
 
             // ---- 组装显示内容 ----
             val rows = ArrayList<Pair<String, String>>()
@@ -76,7 +79,8 @@ object TrackDetailsLoader {
             tags.forEach { (label, value) -> rows += label to value }
             rows += "时长" to formatDuration(track.durationMs)
 
-            val ext = track.path.substringAfterLast('.', "").uppercase(Locale.US)
+            val filePath = if (track.isRemote) android.net.Uri.parse(track.path).path.orEmpty() else track.path
+            val ext = filePath.substringAfterLast('.', "").uppercase(Locale.US)
             rows += "格式" to listOfNotNull(ext.ifEmpty { null }, track.mimeType).joinToString(" · ")
             bitrateBps?.takeIf { it > 0 }?.let { rows += "码率" to "${it / 1000} kbps" }
             sampleRate?.let { rows += "采样率" to String.format(Locale.US, "%.1f kHz", it / 1000f) }
@@ -94,7 +98,7 @@ object TrackDetailsLoader {
                     .format(Date(track.dateModified * 1000))
             }
             if (lyricsLabel != null) rows += "歌词" to lyricsLabel
-            rows += "路径" to track.path
+            rows += "路径" to if (track.isRemote) "FTP：$filePath" else track.path
             rows
         }
 

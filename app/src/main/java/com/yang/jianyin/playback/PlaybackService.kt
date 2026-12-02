@@ -37,6 +37,7 @@ import android.view.KeyEvent
 import com.yang.jianyin.lyrics.Lyrics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
  * 后台播放服务。
@@ -83,6 +84,8 @@ class PlaybackService : MediaSessionService() {
                 .build()
         }
         val player = ExoPlayer.Builder(this, renderers)
+            // 本地文件照常读；jyftp:// 的 FTP 歌曲边下边播（带 1 GB 缓存）
+            .setMediaSourceFactory(DefaultMediaSourceFactory(container.ftpMedia.playerFactory()))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -122,7 +125,10 @@ class PlaybackService : MediaSessionService() {
             tracks = { container.library.allTracks.value },
             scope = container.appScope,
             stopAfterCurrentPending = { container.player.stopAfterCurrent },
-        ).also { it.start() }
+        ).also {
+            it.remoteTrack = { id -> container.remoteTracks.tracks.value[id] }
+            it.start()
+        }
 
         container.podcastActive = { podcastHost?.isActive == true }
         container.stopPodcastForSleep = { podcastHost?.stopForSleep() }
@@ -292,7 +298,7 @@ class PlaybackService : MediaSessionService() {
                     loadedFor = id
                     lyrics = null
                     push.push(null, null)
-                    val track = container.library.allTracks.value.firstOrNull { it.id == id }
+                    val track = if (id < 0) container.remoteTracks.tracks.value[id] else container.library.allTracks.value.firstOrNull { it.id == id }
                     subtitle = track?.let { listOfNotNull(it.title, it.displayArtist.takeIf { a -> a.isNotBlank() }).joinToString(" - ") }
                     val loaded = track?.let { runCatching { container.lyrics.load(it).lyrics }.getOrNull() }
                     if (player.currentMediaItem?.mediaId?.toLongOrNull() != id) continue // 加载期间切歌了

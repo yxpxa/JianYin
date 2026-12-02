@@ -58,6 +58,21 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.yang.jianyin.update.AppUpdate
+import com.yang.jianyin.update.CheckResult
+import com.yang.jianyin.update.UpdateInfo
+import com.yang.jianyin.update.UpdateUiState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import com.yang.jianyin.ftp.FtpConnector
+import com.yang.jianyin.ftp.FtpFolder
+import com.yang.jianyin.ftp.FtpServer
+import kotlinx.coroutines.async
+import com.yang.jianyin.ai.AiService
+import com.yang.jianyin.ftp.CachedSong
+import com.yang.jianyin.ftp.FtpServerStore
 
 /**
  * 全 App 共用的 ViewModel：界面上的所有操作都经过这里，再交给仓库/播放器。
@@ -128,6 +143,168 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val bluetoothLyrics: StateFlow<Boolean> = settings.bluetoothLyrics
     fun setBluetoothLyrics(enabled: Boolean) = settings.setBluetoothLyrics(enabled)
 
+    // ---- FTP 音乐 ----
+    val ftpServers: StateFlow<List<FtpServer>> = c.ftpServers.servers
+
+    suspend fun saveFtpServer(server: FtpServer): Long = withContext(Dispatchers.IO) {
+        val old = if (server.id != 0L) c.ftpServers.get(server.id) else null
+        val id = c.ftpServers.save(server)
+        // 改了名字：正在播放的来源（播放页顶部"服务器名 · 文件夹"）跟着改
+        if (old != null && old.label != server.label) {
+            settings.queueSource.value?.let { src ->
+                val prefix = old.label + FTP_SOURCE_SEPARATOR
+                if (src.label == old.label || src.label.startsWith(prefix)) {
+                    settings.setQueueSource(src.copy(label = server.label + src.label.removePrefix(old.label)))
+                }
+            }
+        }
+        id
+    }
+
+    /** FTP 播放来源的名字：服务器名 · 文件夹（根目录时只有服务器名） */
+    fun ftpSourceLabel(server: FtpServer, path: String): String {
+        val folder = FtpServerStore.normalizePath(path).substringAfterLast('/')
+        return if (folder.isEmpty()) server.label else server.label + FTP_SOURCE_SEPARATOR + folder
+    }
+
+    /** FTP 在线播放（不缓存） */
+    val ftpOnlineOnly: StateFlow<Boolean> = settings.ftpOnlineOnly
+    fun setFtpOnlineOnly(enabled: Boolean) {
+        settings.setFtpOnlineOnly(enabled)
+        toast(if (enabled) "已切换为在线播放：不再保存缓存，下一首开始生效" else "已切换为缓存播放：播放过的部分会保存在手机上")
+    }
+
+    /** 缓存里的 FTP 歌曲：歌曲（可能已不在列表里）+ 占用字节 */
+    suspend fun ftpCachedSongs(): List<Pair<CachedSong, Track?>> = withContext(Dispatchers.IO) {
+        val byPath = c.remoteTracks.tracks.value.values.associateBy { it.path }
+        c.ftpMedia.cachedSongs().map { it to byPath[it.uri] }
+    }
+
+    /** 删除一首歌的缓存；正在播放的那首不删 */
+    suspend fun removeFtpCache(song: CachedSong): Boolean {
+        val playingId = playerState.value.currentTrackId
+        val playing = playingId != null && playingId < 0 && c.remoteTracks.tracks.value[playingId]?.path == song.uri
+        if (playing) {
+            toast("这首正在播放，换一首再删除")
+            return false
+        }
+        withContext(Dispatchers.IO) { c.ftpMedia.remove(song.key) }
+        return true
+    }
+
+    fun deleteFtpServer(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.ftpServers.delete(id)
+            c.remoteTracks.forgetServer(id)
+        }
+        toast("已删除服务器")
+    }
+
+    /** 测试连接：能登录并列出起始目录就算成功，返回说明文字 */
+    suspend fun testFtpServer(server: FtpServer): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val client = FtpConnector.connect(server)
+            try {
+                val entries = FtpConnector.list(client, server.rootPath)
+                val enc = client.controlEncoding
+                "连接成功：起始目录有 ${entries.count { it.isDirectory }} 个文件夹、" +
+                    "${entries.count { !it.isDirectory }} 个文件（文件名编码 $enc）"
+            } finally {
+                FtpConnector.close(client)
+            }
+        }
+    }
+
+    /** 浏览过的目录（秒开用，没有返回 null） */
+    fun cachedFtpFolder(serverId: Long, path: String): FtpFolder? = c.remoteTracks.cachedFolder(serverId, path)
+
+    suspend fun browseFtp(serverId: Long, path: String): Result<FtpFolder> =
+        runCatching { c.remoteTracks.browse(serverId, path) }
+
+    /** 播放整个文件夹（含子文件夹）；[name] 是播放页顶部显示的来源名 */
+    fun playFtpFolder(serverId: Long, path: String, name: String) {
+        viewModelScope.launch {
+            toast("正在读取文件夹…")
+            runCatching { c.remoteTracks.collect(serverId, path) }
+                .onSuccess { list ->
+                    if (list.isEmpty()) toast("这个文件夹里没有歌曲") else playAll(list, QueueSource(name))
+                }
+                .onFailure { toast("读取失败：${it.message}") }
+        }
+    }
+
+    /** FTP 播放缓存大小（字节） */
+    suspend fun ftpCacheBytes(): Long = withContext(Dispatchers.IO) { c.ftpMedia.cacheBytes() }
+
+    fun clearFtpCache() {
+        if (playerState.value.currentTrackId?.let { it < 0 } == true) {
+            toast("正在播放 FTP 歌曲，请先换一首本地歌曲再清除")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) { c.ftpMedia.clearCache() }
+        toast("已清除 FTP 缓存")
+    }
+
+    // ---- 检查更新 ----
+    private val appUpdate = AppUpdate(c.appContext)
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+    private var updateJob: Job? = null
+
+    fun checkUpdate() {
+        updateJob?.cancel()
+        _updateState.value = UpdateUiState.Checking
+        // 后台同时从 GitHub 读最新的官网地址并记住（下次直接用）；本次用记住的地址查不通时才等它
+        val latestServer = viewModelScope.async {
+            appUpdate.fetchServer()?.also { settings.setUpdateServer(it) }
+        }
+        updateJob = viewModelScope.launch {
+            _updateState.value = when (val r = appUpdate.check(settings.updateServer.value) { latestServer.await() }) {
+                is CheckResult.Available -> UpdateUiState.Available(r.info)
+                is CheckResult.UpToDate -> UpdateUiState.UpToDate(r.latestName, r.checkedFrom)
+                is CheckResult.Failed -> UpdateUiState.Failed(r.message, null)
+            }
+        }
+    }
+
+    fun downloadUpdate(info: UpdateInfo) {
+        updateJob?.cancel()
+        _updateState.value = UpdateUiState.Downloading(info, info.sources.firstOrNull()?.label.orEmpty(), 0, info.size)
+        updateJob = viewModelScope.launch {
+            launch { appUpdate.reportDownload(settings.updateServer.value, info, info.sources.firstOrNull()?.label.orEmpty()) }
+            _updateState.value = try {
+                val file = appUpdate.download(info) { label, done, total ->
+                    _updateState.value = UpdateUiState.Downloading(info, label, done, total)
+                }
+                UpdateUiState.Downloaded(info, file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                UpdateUiState.Failed("下载失败：${e.message}", info)
+            }
+        }
+    }
+
+    /** 安装下载好的新版；没有"安装未知应用"权限时先打开设置页（回来后再点一次安装） */
+    fun installUpdate(file: java.io.File) {
+        if (!appUpdate.canInstall()) {
+            appUpdate.openInstallPermissionSettings()
+            toast("请允许简音安装应用，返回后再点\"安装\"")
+            return
+        }
+        runCatching { appUpdate.install(file) }.onFailure { toast("无法打开安装程序：${it.message}") }
+    }
+
+    fun dismissUpdate() {
+        updateJob?.cancel()
+        updateJob = null
+        _updateState.value = UpdateUiState.Idle
+    }
+
+    /** 歌曲、我喜欢、歌单标签页的列表/宫格显示 */
+    fun gridMode(page: String): StateFlow<Boolean> = settings.gridMode(page)
+    fun setGridMode(page: String, grid: Boolean) = settings.setGridMode(page, grid)
+
     val spectrumEnabled: StateFlow<Boolean> = settings.spectrumEnabled
     fun setSpectrumEnabled(enabled: Boolean) = settings.setSpectrumEnabled(enabled)
 
@@ -142,9 +319,9 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val duplicates: StateFlow<DuplicateReport> = library.duplicates
 
     /** id → 歌曲（包括曲库里隐藏的重复歌曲，歌单/我喜欢里的仍可显示和播放） */
-    val trackMap: StateFlow<Map<Long, Track>> = library.allTracks
-        .map { list -> list.associateBy { it.id } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    val trackMap: StateFlow<Map<Long, Track>> = combine(library.allTracks, c.remoteTracks.tracks) { list, remote ->
+        list.associateBy { it.id } + remote // FTP 歌曲（负数 id）也在里面，歌单、我喜欢、最近播放都能显示
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     val favoriteIds: StateFlow<Set<Long>> = library.favoriteIds
         .map { it.toSet() }
@@ -288,13 +465,21 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     fun consumeScanState() = library.consumeScanState()
 
+    /** 手机里的歌 + FTP 上的歌 */
+    private fun allTrackMap(): Map<Long, Track> =
+        library.allTracks.value.associateBy { it.id } + c.remoteTracks.tracks.value
+
     private suspend fun restoreLastPlayed() {
         val id = settings.lastTrackId
         if (id == AppSettings.NONE) return
+        // 队列里有 FTP 歌曲：等 FTP 歌曲列表读完（最多 3 秒）
+        if (id < 0 || settings.lastQueue.any { it < 0 }) {
+            withTimeoutOrNull(3_000) { c.remoteTracks.loaded.first { it } }
+        }
         // 优先恢复上次保存的播放队列（含"下一首播放"、手动加入/移除的歌）；已删除的歌跳过
         val saved = settings.lastQueue
         if (saved.isNotEmpty()) {
-            val all = library.allTracks.value.associateBy { it.id }
+            val all = allTrackMap()
             val queue = saved.mapNotNull { all[it] }
             val index = queue.indexOfFirst { it.id == id }
             if (index >= 0) {
@@ -303,7 +488,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
             }
         }
         // 按上次的播放来源恢复播放列表（歌单、我喜欢），这样顶部显示的来源和实际列表一致
-        val all = library.allTracks.value.associateBy { it.id }
+        val all = allTrackMap()
         val source = settings.queueSource.value
         val list = when {
             source?.isPlaylist == true -> library.playlistTrackIds(source.playlistId).mapNotNull { all[it] }
@@ -317,8 +502,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
             player.restore(list, index, settings.lastPositionMs)
         } else {
             // 上次播的是曲库里隐藏的重复歌曲（比如从歌单里播的）：只恢复这一首
-            library.allTracks.value.firstOrNull { it.id == id }
-                ?.let { player.restore(listOf(it), 0, settings.lastPositionMs) }
+            all[id]?.let { player.restore(listOf(it), 0, settings.lastPositionMs) }
         }
     }
 
@@ -578,7 +762,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     /** 加载歌词：先本地，找不到再在线搜索（设置里可关闭），在线找到的自动保存到本地 */
     suspend fun loadLyrics(trackId: Long): LyricsResult {
         // 直接查最新的曲库（刚修改过歌曲信息时 trackMap 可能还没来得及更新）
-        val track = library.allTracks.value.firstOrNull { it.id == trackId }
+        val track = library.allTracks.value.firstOrNull { it.id == trackId } ?: c.remoteTracks.tracks.value[trackId]
             ?: trackMap.value[trackId]
             ?: return LyricsResult.NOT_FOUND
         return c.lyrics.load(track)
@@ -986,7 +1170,32 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     /** 本地保存过的 AI 介绍（不联网） */
     suspend fun cachedAiIntro(trackId: Long): AiIntro? = c.ai.cachedIntro(trackId)
 
+    private val _aiIntroVersion = MutableStateFlow(0)
+
+    /** AI 介绍被删除时 +1（播放页据此刷新） */
+    val aiIntroVersion: StateFlow<Int> = _aiIntroVersion.asStateFlow()
+
+    fun deleteAiIntro(trackId: Long) {
+        viewModelScope.launch {
+            c.ai.forgetIntro(trackId)
+            _aiIntroVersion.value++
+            toast("已删除 AI 介绍")
+        }
+    }
+
+    /** AI 介绍提示词：自定义的，没有时是默认的 */
+    val aiIntroPrompt: StateFlow<String?> = settings.aiIntroPrompt
+    val defaultAiIntroPrompt: String get() = AiService.DEFAULT_INTRO_PROMPT
+
+    /** 保存提示词；和默认一样或为空时恢复默认 */
+    fun setAiIntroPrompt(prompt: String) {
+        val p = prompt.trim()
+        settings.setAiIntroPrompt(if (p.isEmpty() || p == AiService.DEFAULT_INTRO_PROMPT) null else p)
+        toast(if (settings.aiIntroPrompt.value == null) "已恢复默认提示词" else "已保存提示词，下次生成时使用")
+    }
+
     companion object {
+        private const val FTP_SOURCE_SEPARATOR = " · "
         fun isHuaweiFamily(): Boolean {
             val m = Build.MANUFACTURER.lowercase()
             return m.contains("huawei") || m.contains("honor")

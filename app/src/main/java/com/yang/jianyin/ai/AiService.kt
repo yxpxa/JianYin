@@ -148,6 +148,10 @@ class AiService(
         dao.getIntro(trackId)?.takeUnless { it.song == NO_INFO && it.artist == NO_INFO && it.album == NO_INFO }
     }
 
+    /** 用户自定义的介绍提示词（null = 默认），由 AppContainer 设置 */
+    @Volatile
+    var introPrompt: () -> String? = { null }
+
     suspend fun intro(track: Track, refresh: Boolean): AiIntro {
         if (!refresh) {
             withContext(Dispatchers.IO) { dao.getIntro(track.id) }
@@ -158,8 +162,10 @@ class AiService(
             .put("title", track.title)
             .put("artist", track.artist ?: "未知")
             .put("album", track.album ?: "未知")
+        // 规则可以由用户改（播放页第三页"调整提示词"），返回格式固定附加在后面，改坏了也能解析
+        val rules = introPrompt()?.takeIf { it.isNotBlank() } ?: DEFAULT_INTRO_PROMPT
         val json = client.chatJson(
-            system = INTRO_PROMPT,
+            system = rules + "\n\n" + INTRO_FORMAT,
             user = "请介绍这首歌，按 json 格式返回：$info",
             maxTokens = 1500,
         )
@@ -211,7 +217,8 @@ class AiService(
             只输出 json，格式：{"name":"歌单名","ids":[12,34,56]}
         """.trimIndent()
 
-        private val INTRO_PROMPT = """
+        /** AI 介绍的默认提示词（用户可以改，界面里能恢复成这个） */
+        val DEFAULT_INTRO_PROMPT = """
             你是熟悉华语和欧美流行音乐的资深乐评人。根据给出的歌名、歌手、专辑，写三段简短的中文介绍。
 
             判断方法：
@@ -222,7 +229,10 @@ class AiService(
             5. 对知名歌曲要把你知道的写出来，不要因为歌手或专辑对不上就整首放弃。只有真正不知道的部分才写"暂无可靠资料"。
             6. 不要编造你不确定的具体细节（精确日期、销量、奖项名称等），宁可写得概括一些。
 
-            每段不超过 150 字。只输出 json，格式：{"song":"...","artist":"...","album":"..."}
+            每段不超过 150 字。
         """.trimIndent()
+
+        /** 返回格式（固定附加，不让用户改） */
+        private const val INTRO_FORMAT = """只输出 json，格式：{"song":"...","artist":"...","album":"..."}"""
     }
 }
