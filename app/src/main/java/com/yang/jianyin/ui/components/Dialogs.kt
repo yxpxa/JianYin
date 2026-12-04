@@ -20,6 +20,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.rotate
+import kotlin.math.roundToInt
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -193,21 +198,32 @@ fun sleepTimerLabel(state: SleepTimerState): String? {
     }
 }
 
-/** 睡眠定时器设置 */
+/** 睡眠定时时长文字：45 分钟 / 2 小时 / 1 小时 20 分钟 */
+fun sleepMinutesLabel(minutes: Int): String = when {
+    minutes < 60 -> "$minutes 分钟"
+    minutes % 60 == 0 -> "${minutes / 60} 小时"
+    else -> "${minutes / 60} 小时 ${minutes % 60} 分钟"
+}
+
+/** 睡眠定时器设置；"自定义"展开后用滑块选时长（5 分钟一档，−/+ 按 1 分钟微调），记住上次的值 */
 @Composable
 fun SleepTimerDialog(
     state: SleepTimerState,
+    customMinutes: Int,
     onStart: (Int) -> Unit,
+    onStartCustom: (Int) -> Unit,
     onStopAfterCurrent: () -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val label = sleepTimerLabel(state)
+    var customOpen by remember { mutableStateOf(false) }
+    var custom by remember { mutableIntStateOf(customMinutes.coerceIn(1, SLEEP_CUSTOM_MAX)) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("睡眠定时") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (label != null) {
                     Text(
                         "当前：$label",
@@ -216,9 +232,71 @@ fun SleepTimerDialog(
                     )
                 }
                 SleepTimer.OPTIONS.forEach { minutes ->
-                    DialogOption("$minutes 分钟") { onStart(minutes); onDismiss() }
+                    DialogOption(sleepMinutesLabel(minutes)) { onStart(minutes); onDismiss() }
                 }
                 DialogOption("播完当前歌曲后停止") { onStopAfterCurrent(); onDismiss() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { customOpen = !customOpen }
+                        .padding(vertical = 12.dp),
+                ) {
+                    Text(
+                        "自定义",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (customOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!customOpen) {
+                        Text(
+                            sleepMinutesLabel(custom),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        painterResource(R.drawable.ic_expand_more),
+                        contentDescription = null,
+                        modifier = Modifier.rotate(if (customOpen) 180f else 0f),
+                    )
+                }
+                if (customOpen) {
+                    val endAt = remember(custom) {
+                        java.time.LocalTime.now().plusMinutes(custom.toLong())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                    }
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(sleepMinutesLabel(custom), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "  约 $endAt 停止",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 2.dp),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { custom = (custom - 1).coerceAtLeast(1) }, modifier = Modifier.size(36.dp)) {
+                            Text("−", style = MaterialTheme.typography.titleLarge)
+                        }
+                        Slider(
+                            value = custom.toFloat(),
+                            onValueChange = { v ->
+                                // 拖动时按 5 分钟一档
+                                custom = ((v / 5f).roundToInt() * 5).coerceIn(5, SLEEP_CUSTOM_MAX)
+                            },
+                            valueRange = 1f..SLEEP_CUSTOM_MAX.toFloat(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { custom = (custom + 1).coerceAtMost(SLEEP_CUSTOM_MAX) }, modifier = Modifier.size(36.dp)) {
+                            Text("+", style = MaterialTheme.typography.titleLarge)
+                        }
+                    }
+                    TextButton(
+                        onClick = { onStartCustom(custom); onDismiss() },
+                        modifier = Modifier.align(Alignment.End),
+                    ) { Text("开始定时") }
+                }
                 Text(
                     "到时间后音量会在 10 秒内逐渐减小再暂停。",
                     style = MaterialTheme.typography.bodySmall,
@@ -235,6 +313,9 @@ fun SleepTimerDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
 }
+
+/** 自定义睡眠定时最长 8 小时 */
+private const val SLEEP_CUSTOM_MAX = 480
 
 @Composable
 private fun DialogOption(text: String, onClick: () -> Unit) {

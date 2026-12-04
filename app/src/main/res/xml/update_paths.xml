@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 应用内更新：下载的安装包放在 cache/updates/，通过 FileProvider 交给系统安装器 -->
+<!-- FileProvider：
+     应用内更新：下载的安装包放在 cache/updates/，交给系统安装器
+     分享歌词：生成的 .lrc 放在 cache/share/，发给微信等 -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <cache-path name="share" path="share/" />
 </paths>

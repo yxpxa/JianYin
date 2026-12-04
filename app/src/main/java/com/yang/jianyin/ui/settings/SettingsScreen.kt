@@ -478,7 +478,9 @@ fun SettingsScreen(
     if (showSleepDialog) {
         SleepTimerDialog(
             state = sleepState,
+            customMinutes = vm.sleepCustomMinutes,
             onStart = vm::startSleepTimer,
+            onStartCustom = vm::startCustomSleepTimer,
             onStopAfterCurrent = vm::stopAfterCurrentSong,
             onCancel = vm::cancelSleepTimer,
             onDismiss = { showSleepDialog = false },

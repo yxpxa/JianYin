@@ -182,7 +182,9 @@ fun NowPlayingScreen(
     var showDetails by remember { mutableStateOf(false) }
     var showCover by remember { mutableStateOf(false) }
     var showEditInfo by remember { mutableStateOf(false) }
-    var showLyricsEditor by remember { mutableStateOf(false) }
+    // 修改歌词：打开时记下歌曲和歌词。保存后会重新加载歌词（中间有一瞬间为 null）、编辑途中也可能切到下一首，
+    // 都不能让弹窗关掉或换成别的歌
+    var lyricsEditor by remember { mutableStateOf<LyricsEditorTarget?>(null) }
     val currentResult = lyricsResult
     // 本地 .lrc 优先级最高，换了也不生效，这时不提供"换歌词"
     val canChangeLyrics = currentResult?.source.let { it != LyricsSource.LOCAL_FILE && it != LyricsSource.LYRICS_FOLDER }
@@ -404,7 +406,19 @@ fun NowPlayingScreen(
                             DropdownMenuItem(
                                 text = { Text("修改歌词") },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_lyrics), contentDescription = null) },
-                                onClick = { menuOpen = false; showLyricsEditor = true },
+                                onClick = {
+                                    menuOpen = false
+                                    val t = trackId?.let { trackMap[it] }
+                                    if (t != null) {
+                                        lyricsEditor = LyricsEditorTarget(
+                                            track = t,
+                                            lyrics = lyrics,
+                                            raw = lyricsResult?.raw,
+                                            isEdited = lyricsResult?.isEdited == true,
+                                            startIndex = lyrics.indexAt(sync.lyricTimeAt(positionMs)).coerceAtLeast(0),
+                                        )
+                                    }
+                                },
                             )
                         }
                         if (!sync.isDefault) {
@@ -722,20 +736,17 @@ fun NowPlayingScreen(
         }
     }
 
-    val editorLyrics = lyrics
-    if (showLyricsEditor && editorLyrics != null) {
-        trackId?.let { trackMap[it] }?.let { t ->
-            LyricsEditorDialog(
-                track = t,
-                lyrics = editorLyrics,
-                raw = lyricsResult?.raw,
-                isEdited = lyricsResult?.isEdited == true,
-                startIndex = editorLyrics.indexAt(sync.lyricTimeAt(positionMs)).coerceAtLeast(0),
-                vm = vm,
-                onDismiss = { showLyricsEditor = false },
-                onSaved = { lyricsReload++ },
-            )
-        }
+    lyricsEditor?.let { target ->
+        LyricsEditorDialog(
+            track = target.track,
+            lyrics = target.lyrics,
+            raw = target.raw,
+            isEdited = target.isEdited,
+            startIndex = target.startIndex,
+            vm = vm,
+            onDismiss = { lyricsEditor = null },
+            onSaved = { lyricsReload++ },
+        )
     }
     if (showEditInfo) {
         trackId?.let { trackMap[it] }?.let { t ->
@@ -822,7 +833,9 @@ fun NowPlayingScreen(
     if (showSleepDialog) {
         SleepTimerDialog(
             state = sleepState,
+            customMinutes = vm.sleepCustomMinutes,
             onStart = vm::startSleepTimer,
+            onStartCustom = vm::startCustomSleepTimer,
             onStopAfterCurrent = vm::stopAfterCurrentSong,
             onCancel = vm::cancelSleepTimer,
             onDismiss = { showSleepDialog = false },
@@ -957,3 +970,12 @@ private fun TagLine(tags: List<String>, tagging: Boolean, onClick: () -> Unit) {
 private const val PAGE_COVER = 0
 private const val PAGE_LYRICS = 1
 private const val PAGE_INTRO = 2
+
+/** 打开"修改歌词"时的快照 */
+private class LyricsEditorTarget(
+    val track: Track,
+    val lyrics: Lyrics,
+    val raw: String?,
+    val isEdited: Boolean,
+    val startIndex: Int,
+)

@@ -753,7 +753,16 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     fun startSleepTimer(minutes: Int) {
         c.sleepTimer.start(minutes)
-        toast("$minutes 分钟后停止播放")
+        toast("${com.yang.jianyin.ui.components.sleepMinutesLabel(minutes)}后停止播放")
+    }
+
+    /** 睡眠定时"自定义"上次选的分钟数 */
+    val sleepCustomMinutes: Int get() = settings.sleepCustomMinutes
+
+    /** 自定义时长开始定时，并记住这次的时长 */
+    fun startCustomSleepTimer(minutes: Int) {
+        settings.sleepCustomMinutes = minutes
+        startSleepTimer(minutes)
     }
 
     fun stopAfterCurrentSong() {
@@ -850,7 +859,10 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     /** 保存修改后的歌词原文（含标签、开头说明，可改时间、增删行） */
     fun saveEditedLyricsRaw(trackId: Long, text: String, onDone: () -> Unit) {
-        val track = trackMap.value[trackId] ?: return
+        val track = trackMap.value[trackId] ?: run {
+            toast("找不到这首歌（可能已被删除或曲库正在刷新），没有保存")
+            return
+        }
         viewModelScope.launch {
             val result = c.lyrics.saveEditedRaw(track, text)
             if (result == null) {

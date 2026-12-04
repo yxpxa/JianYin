@@ -49,7 +49,7 @@ sealed interface CheckResult {
  *
  * 国内网络访问 GitHub 常遇到 DNS 污染、连接被重置或速度很慢，所以：
  * 1. 先问官网：国内服务器，又快又稳。官网地址写在 GitHub 仓库的 update.json 里（[fetchServer]），
- *    改域名时只需改那个文件，用户不用设置；读不到时用上次读到的，再不行用默认的 music.tryt.com.cn
+ *    改域名时只需改那个文件，用户不用设置；读不到时用上次读到的，再不行用默认的 music.apme.cn
  * 2. 官网连不上才去问 GitHub 的 Release 接口
  * 3. 下载时同样官网优先；官网失败或太慢再试 GitHub 直连，最后试 GitHub 加速镜像
  *
@@ -147,7 +147,7 @@ class AppUpdate(private val context: Context) {
     }
 
     /**
-     * 从 GitHub 仓库的 update.json 读取官网地址：{"server": "https://music.tryt.com.cn"}。
+     * 从 GitHub 仓库的 update.json 读取官网地址：{"server": "https://music.apme.cn"}。
      * 先试 raw.githubusercontent.com，国内常被 DNS 污染，再试 jsDelivr 的 CDN 镜像。读不到返回 null。
      */
     suspend fun fetchServer(): String? = withContext(Dispatchers.IO) {
@@ -353,7 +353,7 @@ class AppUpdate(private val context: Context) {
     }
 
     companion object {
-        const val DEFAULT_SERVER = "https://music.tryt.com.cn"
+        const val DEFAULT_SERVER = "https://music.apme.cn"
         const val GITHUB_REPO = "yxpxa/JianYin"
         const val GITHUB_PAGE = "https://github.com/$GITHUB_REPO/releases/latest"
 
