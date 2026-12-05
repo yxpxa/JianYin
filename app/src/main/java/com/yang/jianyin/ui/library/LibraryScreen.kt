@@ -99,6 +99,7 @@ import com.yang.jianyin.ui.components.CompactTonalButton
 import com.yang.jianyin.ui.components.GRID_COLUMNS
 import com.yang.jianyin.ui.components.ListHeaderRow
 import com.yang.jianyin.ui.components.IconTile
+import com.yang.jianyin.ui.components.AppMenuItem
 
 private val TABS = listOf("歌曲", "我喜欢", "歌单", "文件夹", "最近")
 
@@ -308,7 +309,7 @@ private fun SortMenu(current: SortOrder, onSelect: (SortOrder) -> Unit) {
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             SortOrder.entries.forEach { order ->
-                DropdownMenuItem(
+                AppMenuItem(
                     text = {
                         Text(
                             text = (if (order == current) "✓ " else "    ") + order.label,
@@ -624,18 +625,18 @@ private fun PlaylistMenuItems(
     onEq: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    DropdownMenuItem(
+    AppMenuItem(
         text = { Text("播放") },
         onClick = { close(); onPlay() },
         enabled = playlist.trackCount > 0,
     )
-    DropdownMenuItem(text = { Text("重命名") }, onClick = { close(); onRename() })
-    DropdownMenuItem(text = { Text("均衡器") }, onClick = { close(); onEq() })
-    DropdownMenuItem(
+    AppMenuItem(text = { Text("重命名") }, onClick = { close(); onRename() })
+    AppMenuItem(text = { Text("均衡器") }, onClick = { close(); onEq() })
+    AppMenuItem(
         text = { Text(if (playlist.hiddenInLibrary) "在歌曲库中显示" else "在歌曲库中隐藏") },
         onClick = { close(); onToggleHidden() },
     )
-    DropdownMenuItem(text = { Text("删除") }, onClick = { close(); onDelete() })
+    AppMenuItem(text = { Text("删除") }, onClick = { close(); onDelete() })
 }
 
 /** 宫格模式的一个歌单：正方形封面 + 名称 + 首数；长按弹出菜单 */
@@ -827,12 +828,12 @@ private fun FolderRow(
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 // 排除的文件夹不在曲库里显示，不需要重新扫描
                 if (!folder.excluded) {
-                    DropdownMenuItem(
+                    AppMenuItem(
                         text = { Text("重新扫描") },
                         onClick = { menuOpen = false; onRescan() },
                     )
                 }
-                DropdownMenuItem(
+                AppMenuItem(
                     text = {
                         Text(
                             when {

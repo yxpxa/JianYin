@@ -130,7 +130,7 @@ fun AiIntroPage(
                     Section("专辑" + (track.album?.let { " · $it" } ?: ""), current.album)
                     // 和正文隔一行，跟着一起滚动
                     Text(
-                        "AI 生成，仅供参考",
+                        "AI 生成，仅供参考" + (current.usage?.let { " · 消耗 ${it.label()}" } ?: ""),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),

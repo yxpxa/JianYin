@@ -285,6 +285,36 @@ class AppSettings(context: Context) {
         _showLyricOffsetControls.value = show
     }
 
+    private val _showTags = MutableStateFlow(prefs.getBoolean(KEY_SHOW_TAGS, true))
+
+    /** 播放页歌名下面是否显示歌曲标签（默认显示） */
+    val showTags: StateFlow<Boolean> = _showTags.asStateFlow()
+
+    fun setShowTags(show: Boolean) {
+        prefs.edit { putBoolean(KEY_SHOW_TAGS, show) }
+        _showTags.value = show
+    }
+
+    private val _karaokeLyrics = MutableStateFlow(prefs.getBoolean(KEY_KARAOKE, false))
+
+    /** 歌词页卡拉OK 逐字效果（当前句一个字一个字平滑扫过） */
+    val karaokeLyrics: StateFlow<Boolean> = _karaokeLyrics.asStateFlow()
+
+    fun setKaraokeLyrics(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_KARAOKE, enabled) }
+        _karaokeLyrics.value = enabled
+    }
+
+    private val _karaokeSmartAlign = MutableStateFlow(prefs.getBoolean(KEY_KARAOKE_SMART, true))
+
+    /** 卡拉OK 智能对齐：在本机分析人声节奏，让每个字对准真正开始唱的位置（每首歌分析一次） */
+    val karaokeSmartAlign: StateFlow<Boolean> = _karaokeSmartAlign.asStateFlow()
+
+    fun setKaraokeSmartAlign(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_KARAOKE_SMART, enabled) }
+        _karaokeSmartAlign.value = enabled
+    }
+
     /** 每首歌的歌词对齐（平移 + 速度校正） */
     fun lyricSync(trackId: Long): LyricSync = LyricSync(
         offsetMs = prefs.getLong(KEY_LYRIC_OFFSET_PREFIX + trackId, 0L),
@@ -429,6 +459,9 @@ class AppSettings(context: Context) {
         private const val KEY_LYRICS_TREE = "lyrics_tree_uri"
         private const val KEY_AUTO_SHOW_LYRICS = "auto_show_lyrics"
         private const val KEY_SHOW_OFFSET_CONTROLS = "show_lyric_offset_controls"
+        private const val KEY_KARAOKE = "karaoke_lyrics"
+        private const val KEY_SHOW_TAGS = "show_song_tags"
+        private const val KEY_KARAOKE_SMART = "karaoke_smart_align"
         private const val KEY_ONLINE_LYRICS = "online_lyrics"
         private const val KEY_LYRICS_SERVER = "lyrics_server"
         private const val KEY_ONLINE_ARTWORK = "online_artwork"

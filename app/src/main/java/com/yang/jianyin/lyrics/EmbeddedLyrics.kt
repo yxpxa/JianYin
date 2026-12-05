@@ -115,15 +115,44 @@ object EmbeddedLyrics {
         val timeFormat = frame[4].toInt()
         if (timeFormat != 2) return null // 1 = 按 MPEG 帧计时，很少见，不支持
         var pos = findTerminator(frame, 6, encoding) + terminatorSize(encoding)
-        val lines = ArrayList<LyricLine>()
+        val entries = ArrayList<Pair<Long, String>>() // 时间, 原始文本（不去空白）
         while (pos < frame.size) {
             val end = findTerminator(frame, pos, encoding)
-            val text = decode(frame, pos, end, encoding).trim()
+            val text = decode(frame, pos, end, encoding)
             pos = end + terminatorSize(encoding)
             if (pos + 4 > frame.size) break
             val time = int32(frame, pos).toLong()
             pos += 4
-            lines += LyricLine(time, text)
+            entries += time to text
+        }
+        // 逐字 SYLT：每条是一个字或音节，换行的那条以 \n 或 \r 开头。合成整行并保留逐字时间（卡拉OK 用）
+        val breaks = entries.count { it.second.startsWith("\n") || it.second.startsWith("\r") }
+        val lines = ArrayList<LyricLine>()
+        if (breaks >= 3 && entries.size > breaks * 2) {
+            var words = ArrayList<LyricWord>()
+            fun flush() {
+                val trimmed = words.filter { it.text.isNotBlank() || words.size == 1 }
+                if (trimmed.isNotEmpty()) {
+                    val fixed = trimmed.toMutableList()
+                    fixed[0] = fixed[0].copy(text = fixed[0].text.trimStart())
+                    fixed[fixed.size - 1] = fixed[fixed.size - 1].copy(text = fixed[fixed.size - 1].text.trimEnd())
+                    val ws = fixed.filter { it.text.isNotEmpty() }
+                    if (ws.isNotEmpty()) lines += LyricLine(ws[0].startMs, ws.joinToString("") { it.text }, ws, ws.last().endMs)
+                }
+                words = ArrayList()
+            }
+            val sorted = entries.sortedBy { it.first }
+            for ((k, e) in sorted.withIndex()) {
+                val newLine = e.second.startsWith("\n") || e.second.startsWith("\r")
+                if (newLine) flush()
+                val next = sorted.getOrNull(k + 1)
+                // 下一条换行时，这个字的结束时间不确定（可能有长停顿），留空由卡拉OK 自己估计
+                val end = next?.takeIf { !(it.second.startsWith("\n") || it.second.startsWith("\r")) }?.first
+                words += LyricWord(e.first, end, e.second.trimStart('\n', '\r'))
+            }
+            flush()
+        } else {
+            for ((time, text) in entries) lines += LyricLine(time, text.trim())
         }
         if (lines.count { it.text.isNotEmpty() } < 3) return null
         return LrcParser.toStandardLrc(Lyrics(lines.sortedBy { it.timeMs }))

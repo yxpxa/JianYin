@@ -130,6 +130,19 @@ private enum class SettingsInfo(val title: String, val message: String) {
             "• 只发送歌名、歌手、专辑和已有标签，不上传任何音乐文件；Key 用系统密钥库加密保存在手机里\n\n" +
             "• 费用由 DeepSeek 从你的账户扣除；关闭\"启用 AI 文字\"后简音完全不联网（$PODCAST_NAME 也会停用）",
     ),
+    ASR(
+        "AI 识别歌词说明",
+        "• 歌词和歌不符时，让 AI 听歌认词：播放页 ⋮ →\"AI 识别歌词\"；没找到歌词时歌词页也有\"AI 识别\"按钮\n\n" +
+            "• 打开后先选：提交片段 30 秒（自动选人声最多的一段，或从当前播放位置开始）还是整首歌，以及返回的歌词怎么处理，再点\"开始识别\"\n\n" +
+            "• 片段：AI 识别后和现在的歌词比对，告诉你是不是同一首（约 ¥0.01）；可以选\"不是同一首时自动查找正确的歌词\"\n\n" +
+            "• 不是同一首：点\"查找正确的歌词\"，AI（DeepSeek，开启了 AI 文字时）根据听到的内容判断歌名歌手，再到歌词服务器搜索，按相似度排序，点一份就换上\n\n" +
+            "• 整首：AI 听完整首歌生成带逐字时间的歌词（卡拉OK 可直接用），4 分钟的歌约 ¥0.05。结果可以先预览再决定、直接替换现在的歌词，或\"只修正时间\"——保留现在的歌词文字，只用 AI 听到的时间给每句、每个字重新定时间（适合歌词对、时间不准）。都保存为修改版，可以随时恢复原来的歌词\n\n" +
+            "• 用阿里云百炼的千问语音识别（官方支持带伴奏的歌唱识别）。获取 Key：登录阿里云百炼控制台（地域选华北2 北京）→ API Key → 创建，复制填到这里；新用户一般有免费额度\n\n" +
+            "• 识别时会把歌曲音频（转成 16 kHz 单声道）上传到阿里云：核对只传 30 秒；整首识别先传到百炼的临时存储，48 小时后自动删除。不上传其他内容；Key 加密保存在手机里\n\n" +
+            "• 整首识别的结果保存在手机上：同一首歌再识别时可以直接用上次的结果（不上传、不收费）；中途出错点\"重试\"会从断点继续，已上传的不再上传，已提交的任务直接取结果\n\n" +
+            "• 每次识别后在对话框里显示消耗的音频秒数、估算费用和 DeepSeek tokens，这里的\"累计用量\"会一直累加（按原价估算，以阿里云账单为准）\n\n" +
+            "• 费用由阿里云从你的账户扣除；AI 识别的歌词可能有错字，可以在\"修改歌词\"里改；FTP 上的歌暂不支持",
+    ),
     PODCAST(
         "$PODCAST_NAME 说明",
         "• 功能：切到新歌时，AI 主播先聊聊这首歌（创作背景、风格渊源、歌词意象），快说完时音乐从头小声进来、和主播搭接，说完音乐恢复正常音量\n\n" +
@@ -153,7 +166,7 @@ private enum class SettingsInfo(val title: String, val message: String) {
 }
 
 /** 正在编辑的 AI 文本设置 */
-private enum class AiField { KEY, URL, MODEL, PODCAST_KEY }
+private enum class AiField { KEY, URL, MODEL, PODCAST_KEY, ASR_KEY }
 
 /** 设置页 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -172,7 +185,11 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
+    val asrConfig by vm.asrConfig.collectAsStateWithLifecycle()
+    val showTags by vm.showTags.collectAsStateWithLifecycle()
     val showOffsetControls by vm.showLyricOffsetControls.collectAsStateWithLifecycle()
+    val karaoke by vm.karaokeLyrics.collectAsStateWithLifecycle()
+    val karaokeSmart by vm.karaokeSmartAlign.collectAsStateWithLifecycle()
     val onlineLyrics by vm.onlineLyrics.collectAsStateWithLifecycle()
     val lyricsServer by vm.lyricsServer.collectAsStateWithLifecycle()
     val onlineArtwork by vm.onlineArtwork.collectAsStateWithLifecycle()
@@ -268,6 +285,11 @@ fun SettingsScreen(
                 onClick = { showThemePicker = true },
             )
             SettingSwitch(
+                title = "播放页显示歌曲标签",
+                checked = showTags,
+                onCheckedChange = vm::setShowTags,
+            )
+            SettingSwitch(
                 title = "播放键频谱动画",
                 checked = spectrumEnabled,
                 onCheckedChange = vm::setSpectrumEnabled,
@@ -342,6 +364,18 @@ fun SettingsScreen(
                 checked = showOffsetControls,
                 onCheckedChange = vm::setShowLyricOffsetControls,
             )
+            SettingSwitch(
+                title = "卡拉OK 逐字效果",
+                checked = karaoke,
+                onCheckedChange = vm::setKaraokeLyrics,
+            )
+            if (karaoke) {
+                SettingSwitch(
+                    title = "智能对齐（分析人声节奏）",
+                    checked = karaokeSmart,
+                    onCheckedChange = vm::setKaraokeSmartAlign,
+                )
+            }
             SettingItem(
                 title = "歌词文件夹",
                 value = treeUri?.let { folderLabel(it) } ?: "未设置",
@@ -403,6 +437,18 @@ fun SettingsScreen(
                     checked = aiConfig.autoTag,
                     onCheckedChange = { on -> vm.updateAiConfig { it.copy(autoTag = on) } },
                 )
+            }
+
+            // ---------------- AI 识别歌词（阿里云百炼）----------------
+            SectionTitle("AI 识别歌词", onInfo = { info = SettingsInfo.ASR })
+            SettingSwitch(
+                title = "启用 AI 识别歌词",
+                checked = asrConfig.enabled,
+                onCheckedChange = { on -> vm.updateAsrConfig { it.copy(enabled = on) } },
+            )
+            if (asrConfig.enabled) {
+                SettingItem("阿里云百炼 API Key", value = asrConfig.maskedKey, onClick = { editingAi = AiField.ASR_KEY })
+                SettingItem("累计用量", value = asrConfig.usageLabel, onClick = null)
             }
 
             // ---------------- AI 播客 ----------------
@@ -510,6 +556,20 @@ fun SettingsScreen(
             allowEmpty = true,
             onConfirm = { url ->
                 vm.updateAiConfig { it.copy(baseUrl = url.ifBlank { AiSettings.DEFAULT_BASE_URL }) }
+                editingAi = null
+            },
+            onDismiss = { editingAi = null },
+        )
+
+        AiField.ASR_KEY -> TextInputDialog(
+            title = "阿里云百炼 API Key",
+            initial = asrConfig.apiKey,
+            confirmLabel = "保存",
+            placeholder = "sk-...（华北2 北京地域）",
+            maxLength = 200,
+            allowEmpty = true,
+            onConfirm = { key ->
+                vm.updateAsrConfig { it.copy(apiKey = key.trim()) }
                 editingAi = null
             },
             onDismiss = { editingAi = null },

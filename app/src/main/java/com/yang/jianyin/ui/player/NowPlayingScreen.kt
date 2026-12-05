@@ -95,6 +95,7 @@ import com.yang.jianyin.ui.components.TagEditorDialog
 import com.yang.jianyin.ui.components.rememberPlaybackPosition
 import com.yang.jianyin.ui.components.sleepTimerLabel
 import com.yang.jianyin.util.formatDuration
+import com.yang.jianyin.ui.components.AppMenuItem
 import kotlinx.coroutines.launch
 
 /** 完整播放页：封面/歌词、歌名、可拖动进度条、播放控制、播放模式、收藏、睡眠定时 */
@@ -114,6 +115,11 @@ fun NowPlayingScreen(
     val sleepState by vm.sleepTimerState.collectAsStateWithLifecycle()
     val autoShowLyrics by vm.autoShowLyrics.collectAsStateWithLifecycle()
     val showOffsetControls by vm.showLyricOffsetControls.collectAsStateWithLifecycle()
+    val karaoke by vm.karaokeLyrics.collectAsStateWithLifecycle()
+    val karaokeSmart by vm.karaokeSmartAlign.collectAsStateWithLifecycle()
+    val asrConfig by vm.asrConfig.collectAsStateWithLifecycle()
+    val showTags by vm.showTags.collectAsStateWithLifecycle()
+    var showAiLyrics by remember { mutableStateOf(false) }
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     val queueSource by vm.queueSource.collectAsStateWithLifecycle()
     val podcastConfig by vm.podcastConfig.collectAsStateWithLifecycle()
@@ -155,6 +161,21 @@ fun NowPlayingScreen(
         if (!lyricsLoaded || pager.currentPage == PAGE_INTRO) return@LaunchedEffect
         val target = if (autoShowLyrics && lyrics != null) PAGE_LYRICS else PAGE_COVER
         if (pager.currentPage != target) pager.animateScrollToPage(target)
+    }
+
+    // 卡拉OK 智能对齐：看歌词时在后台分析这首歌的人声节奏（每首歌只分析一次，结果缓存）
+    var vocalOnsets by remember(trackId) { mutableStateOf<com.yang.jianyin.lyrics.VocalOnsets?>(null) }
+    var karaokeAnalyzing by remember(trackId) { mutableStateOf(false) }
+    val needsVocal = karaoke && karaokeSmart && lyrics != null && lyrics.lines.any { it.words == null && it.text.isNotBlank() }
+    LaunchedEffect(trackId, needsVocal, showLyrics) {
+        if (!needsVocal || !showLyrics || vocalOnsets != null) return@LaunchedEffect
+        val t = trackId?.let { trackMap[it] } ?: return@LaunchedEffect
+        karaokeAnalyzing = true
+        try {
+            vocalOnsets = vm.vocalOnsets(t)
+        } finally {
+            karaokeAnalyzing = false
+        }
     }
 
     val positionMs = rememberPlaybackPosition(
@@ -329,7 +350,7 @@ fun NowPlayingScreen(
                             HorizontalDivider()
                         }
                         if (aiConfig.enabled) {
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text(if (introExists && aiConfig.ready) "重新生成 AI 介绍" else "AI 介绍") },
                                 leadingIcon = {
                                     Icon(
@@ -345,7 +366,7 @@ fun NowPlayingScreen(
                                 enabled = trackId != null,
                             )
                             if (introExists && trackId != null) {
-                                DropdownMenuItem(
+                                AppMenuItem(
                                     text = { Text("删除 AI 介绍") },
                                     leadingIcon = { Icon(painterResource(R.drawable.ic_delete), contentDescription = null) },
                                     onClick = {
@@ -356,7 +377,7 @@ fun NowPlayingScreen(
                             }
                         }
                         if (aiConfig.enabled) {
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text("$PODCAST_NAME：讲讲这首歌") },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_podcast), contentDescription = null) },
                                 onClick = {
@@ -369,7 +390,7 @@ fun NowPlayingScreen(
                             val current = trackId?.let { trackMap[it] }
                             if (podcastConfig.enabled && current != null) {
                                 val muted = current.id in podcastMuted
-                                DropdownMenuItem(
+                                AppMenuItem(
                                     text = { Text(if (muted) "这首歌恢复 $PODCAST_NAME" else "这首歌不播 $PODCAST_NAME") },
                                     leadingIcon = {
                                         Icon(
@@ -384,26 +405,26 @@ fun NowPlayingScreen(
                                 )
                             }
                         }
-                        DropdownMenuItem(
+                        AppMenuItem(
                             text = { Text("更换封面") },
                             leadingIcon = { Icon(painterResource(R.drawable.ic_image), contentDescription = null) },
                             onClick = { menuOpen = false; showCover = true },
                             enabled = trackId != null,
                         )
-                        DropdownMenuItem(
+                        AppMenuItem(
                             text = { Text("编辑歌曲信息") },
                             leadingIcon = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null) },
                             onClick = { menuOpen = false; showEditInfo = true },
                             enabled = trackId != null,
                         )
-                        DropdownMenuItem(
+                        AppMenuItem(
                             text = { Text("编辑标签") },
                             leadingIcon = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null) },
                             onClick = { menuOpen = false; showTagEditor = true },
                             enabled = trackId != null,
                         )
                         if (lyrics != null) {
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text("修改歌词") },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_lyrics), contentDescription = null) },
                                 onClick = {
@@ -421,8 +442,30 @@ fun NowPlayingScreen(
                                 },
                             )
                         }
+                        if (asrConfig.enabled && trackId != null && trackId > 0) {
+                            AppMenuItem(
+                                text = { Text("AI 识别歌词") },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_ai), contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    if (asrConfig.ready) showAiLyrics = true else vm.toast("请先在 设置 → AI 识别歌词 中填写阿里云百炼 API Key")
+                                },
+                            )
+                        }
+                        AppMenuItem(
+                            text = { Text("卡拉OK 效果") },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null) },
+                            trailingIcon = {
+                                if (karaoke) Icon(painterResource(R.drawable.ic_check), contentDescription = "已打开", tint = MaterialTheme.colorScheme.primary)
+                            },
+                            onClick = {
+                                menuOpen = false
+                                vm.setKaraokeLyrics(!karaoke)
+                                if (!karaoke) scope.launch { pager.animateScrollToPage(PAGE_LYRICS) }
+                            },
+                        )
                         if (!sync.isDefault) {
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text("恢复歌词对齐") },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_refresh), contentDescription = null) },
                                 onClick = {
@@ -433,7 +476,7 @@ fun NowPlayingScreen(
                             )
                         }
                         if (currentResult?.isOnline == true) {
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text("删除网络歌词") },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_close), contentDescription = null) },
                                 onClick = {
@@ -442,7 +485,7 @@ fun NowPlayingScreen(
                                 },
                             )
                         }
-                        DropdownMenuItem(
+                        AppMenuItem(
                             text = { Text("歌曲详情") },
                             leadingIcon = { Icon(painterResource(R.drawable.ic_info), contentDescription = null) },
                             onClick = { menuOpen = false; showDetails = true },
@@ -516,6 +559,12 @@ fun NowPlayingScreen(
                             onLineLongPress = { lineTime, pressedAt -> aligning = lineTime to pressedAt },
                             onOpenLyricsSettings = onOpenLyricsSettings,
                             modifier = Modifier.fillMaxSize(),
+                            karaoke = karaoke,
+                            onToggleKaraoke = { vm.setKaraokeLyrics(!karaoke) },
+                            isPlaying = state.isPlaying,
+                            vocalOnsets = if (karaokeSmart) vocalOnsets else null,
+                            karaokeAnalyzing = karaokeAnalyzing,
+                            onAiRecognize = if (asrConfig.ready && trackId != null && trackId > 0) ({ showAiLyrics = true }) else null,
                         )
                     }
 
@@ -612,8 +661,8 @@ fun NowPlayingScreen(
                     )
                 }
             }
-            // ---- 标签（点一下可修改） ----
-            if (trackId != null) {
+            // ---- 标签（点一下可修改；设置 → 外观 可关闭） ----
+            if (trackId != null && showTags) {
                 Spacer(Modifier.height(6.dp))
                 TagLine(
                     tags = allTags[trackId].orEmpty(),
@@ -733,6 +782,21 @@ fun NowPlayingScreen(
                 }
             }
             Spacer(Modifier.height(28.dp))
+        }
+    }
+
+    if (showAiLyrics) {
+        val t = trackId?.let { trackMap[it] }
+        if (t != null) {
+            AiLyricsDialog(
+                track = t,
+                lyrics = lyrics,
+                sync = sync,
+                positionMs = positionMs,
+                vm = vm,
+                onLyricsChanged = { lyricsReload++ },
+                onDismiss = { showAiLyrics = false },
+            )
         }
     }
 

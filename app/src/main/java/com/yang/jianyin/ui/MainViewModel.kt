@@ -37,6 +37,7 @@ import com.yang.jianyin.library.MusicFolder
 import com.yang.jianyin.library.ScanState
 import com.yang.jianyin.library.TrackDetailsLoader
 import com.yang.jianyin.lyrics.AlignPoint
+import com.yang.jianyin.ai.AiException
 import com.yang.jianyin.lyrics.LyricSync
 import com.yang.jianyin.lyrics.LyricsCandidate
 import com.yang.jianyin.lyrics.LyricsResult
@@ -100,6 +101,11 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val lyricsTreeUri: StateFlow<String?> = settings.lyricsTreeUri
     val autoShowLyrics: StateFlow<Boolean> = settings.autoShowLyrics
     val showLyricOffsetControls: StateFlow<Boolean> = settings.showLyricOffsetControls
+    val karaokeLyrics: StateFlow<Boolean> = settings.karaokeLyrics
+    val showTags: StateFlow<Boolean> = settings.showTags
+
+    fun setShowTags(show: Boolean) = settings.setShowTags(show)
+    val karaokeSmartAlign: StateFlow<Boolean> = settings.karaokeSmartAlign
     val onlineLyrics: StateFlow<Boolean> = settings.onlineLyrics
     val lyricsServer: StateFlow<LyricsServer> = settings.lyricsServer
     val onlineArtwork: StateFlow<Boolean> = settings.onlineArtwork
@@ -977,6 +983,23 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
 
     fun setShowLyricOffsetControls(show: Boolean) = settings.setShowLyricOffsetControls(show)
 
+    fun setKaraokeLyrics(enabled: Boolean) {
+        settings.setKaraokeLyrics(enabled)
+        toast(if (enabled) "卡拉OK 逐字效果已打开" else "已切回普通歌词")
+    }
+
+    fun setKaraokeSmartAlign(enabled: Boolean) = settings.setKaraokeSmartAlign(enabled)
+
+    /**
+     * 卡拉OK 智能对齐用的人声曲线：本机解码分析（不联网），结果缓存，同一首歌只分析一次。
+     * FTP 上的歌不分析（要整首下载），返回 null 时卡拉OK 按字数估计。
+     */
+    suspend fun vocalOnsets(track: Track): com.yang.jianyin.lyrics.VocalOnsets? {
+        if (track.id < 0) return null
+        val key = "${track.path}|${track.size}|${track.dateModified}"
+        return com.yang.jianyin.lyrics.VocalOnsetAnalyzer.load(c.appContext, track.contentUri, key)
+    }
+
     // ---- 歌词对齐 ----
 
     fun lyricSync(trackId: Long): LyricSync = settings.lyricSync(trackId)
@@ -1034,6 +1057,131 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
             onDone()
         }
     }
+
+    // ---- AI 识别歌词（阿里云百炼 千问语音识别） ----
+
+    val asrConfig: StateFlow<com.yang.jianyin.ai.AsrConfig> = c.asrSettings.config
+
+    fun updateAsrConfig(transform: (com.yang.jianyin.ai.AsrConfig) -> com.yang.jianyin.ai.AsrConfig) = c.asrSettings.update(transform)
+
+    /** 核对结果 + 这次的识别秒数 */
+    class AiCheckOutcome(val result: com.yang.jianyin.lyrics.AiLyrics.CheckResult, val seconds: Double)
+
+    /**
+     * 核对歌词：截取 30 秒（[fromMs] 为 null 时自动选人声最多的一段）交给 AI 识别，和现在的歌词比对。
+     * [onStage] 报告进度（主线程）。失败抛出 AiException / 其他异常。
+     */
+    suspend fun aiCheckLyrics(
+        track: Track,
+        lyrics: com.yang.jianyin.lyrics.Lyrics?,
+        sync: LyricSync,
+        fromMs: Long?,
+        onStage: (String) -> Unit,
+    ): AiCheckOutcome {
+        if (track.id < 0) throw AiException("FTP 上的歌暂不支持 AI 识别歌词")
+        val clip = com.yang.jianyin.lyrics.AiLyrics.CLIP_MS
+        val start = if (fromMs != null) {
+            fromMs.coerceIn(0L, (track.durationMs - clip).coerceAtLeast(0L))
+        } else {
+            onStage("找人声最多的一段…")
+            val onsets = runCatching { vocalOnsets(track) }.getOrNull()
+            com.yang.jianyin.lyrics.AiLyrics.pickClip(track.durationMs, onsets)
+        }
+        onStage("截取 ${formatMmSs(start)} 起的 30 秒…")
+        val wav = com.yang.jianyin.lyrics.AudioDecode.wav16k(c.appContext, track.contentUri, start, clip)
+        onStage("上传并识别这一段…")
+        val hint = listOfNotNull(track.title.takeIf { it.isNotBlank() }, track.artist?.takeIf { it.isNotBlank() }).joinToString(" ")
+        val r = c.qwenAsr.recognizeShort(wav, context = "这是一首歌曲的片段，请识别歌词。文件名：$hint")
+        c.asrSettings.addUsage(r.seconds, 0)
+        return AiCheckOutcome(com.yang.jianyin.lyrics.AiLyrics.check(r.value, lyrics, start, sync::lyricTimeAt), r.seconds)
+    }
+
+    /** 一份候选歌词 + 和识别文字的相似度 */
+    class AiLyricsCandidate(val candidate: LyricsCandidate, val similarity: Float)
+
+    /**
+     * 找正确的歌词：有 DeepSeek 时先让它根据识别出的歌词判断歌名歌手，再到歌词服务器搜索；
+     * 同时也用现在的歌名搜一次。所有候选按和识别文字的相似度排序。返回候选和 DeepSeek 消耗的 tokens。
+     */
+    suspend fun aiFindLyrics(track: Track, transcript: String, onStage: (String) -> Unit): Pair<List<AiLyricsCandidate>, com.yang.jianyin.ai.AiUsage?> {
+        val queries = LinkedHashSet<Pair<String, String?>>()
+        var usage: com.yang.jianyin.ai.AiUsage? = null
+        if (aiConfig.value.ready) {
+            onStage("AI 判断是哪一首歌…")
+            runCatching {
+                val (json, u) = c.deepSeek.chatJsonWithUsage(
+                    system = "你是熟悉华语和欧美流行音乐的助手。根据一段语音识别出的歌词（可能有错别字），判断它出自哪首歌。" +
+                        "只返回 JSON：{\"songs\":[{\"title\":\"歌名\",\"artist\":\"歌手\"}]}，按可能性从高到低，最多 3 首；" +
+                        "完全判断不出时 songs 为空数组。不要编造。",
+                    user = "识别出的歌词：$transcript\n文件名里的歌名：${track.title}\n文件里的歌手：${track.artist.orEmpty()}",
+                    maxTokens = 300,
+                    temperature = 0.2,
+                )
+                usage = u
+                u?.let { c.asrSettings.addUsage(0.0, it.totalTokens) }
+                val arr = json.optJSONArray("songs")
+                for (i in 0 until (arr?.length() ?: 0)) {
+                    val o = arr!!.optJSONObject(i) ?: continue
+                    val title = o.optString("title").trim()
+                    if (title.isNotEmpty()) queries += title to o.optString("artist").trim().ifEmpty { null }
+                }
+            }
+        }
+        queries += track.title to track.artist
+        val seen = HashSet<String>()
+        val result = ArrayList<AiLyricsCandidate>()
+        for ((title, artist) in queries) {
+            onStage("搜索《$title》…")
+            val list = runCatching { c.lyrics.searchCandidates(track, title, artist) }.getOrDefault(emptyList())
+            for (cand in list) {
+                val key = cand.provider + "|" + cand.title + "|" + cand.artist + "|" + cand.lrc.length
+                if (!seen.add(key)) continue
+                val text = cand.lyrics?.lines?.joinToString("") { it.text }.orEmpty()
+                result += AiLyricsCandidate(cand, com.yang.jianyin.lyrics.AiLyrics.similarity(transcript, text))
+            }
+        }
+        return result.sortedByDescending { it.similarity } to usage
+    }
+
+    /** 整首识别的结果（还没保存）+ 识别秒数；fromCache = 用的是上次的结果，没有收费 */
+    class AiSongOutcome(val lyrics: com.yang.jianyin.lyrics.Lyrics, val seconds: Double, val fromCache: Boolean)
+
+    private fun asrKey(track: Track) = "${track.path}|${track.size}|${track.dateModified}"
+
+    /** 这首歌整首识别过（有保存的结果，可以不收费直接用） */
+    fun hasAiSongResult(track: Track): Boolean = track.id > 0 && c.asrCache.hasResult(asrKey(track))
+
+    /**
+     * 整首识别，返回带逐字时间的歌词（不保存，由用户决定怎么用）。
+     * 出错后重试会从断点继续：已上传的不再上传，已提交的任务直接取结果（见 AsrCache）。
+     * [reuse]：有上次的结果时直接用（不收费）。
+     */
+    suspend fun aiTranscribeSong(track: Track, reuse: Boolean, onStage: (String) -> Unit): AiSongOutcome {
+        if (track.id < 0) throw AiException("FTP 上的歌暂不支持 AI 识别歌词")
+        val r = c.qwenAsr.transcribeSong(
+            key = asrKey(track),
+            durationMs = track.durationMs,
+            cache = c.asrCache,
+            reuse = reuse,
+            loadWav = { com.yang.jianyin.lyrics.AudioDecode.wav16k(c.appContext, track.contentUri) },
+        ) { stage -> viewModelScope.launch { onStage(stage) } }
+        if (!r.fromCache) c.asrSettings.addUsage(r.seconds, 0)
+        val lyrics = com.yang.jianyin.lyrics.AiLyrics.buildLyrics(r.value)
+            ?: throw AiException("没有识别出歌词（可能是纯音乐，或人声太小）")
+        return AiSongOutcome(lyrics, r.seconds, r.fromCache)
+    }
+
+    /**
+     * 保存 AI 生成（或修正时间后）的歌词为"修改版"（可以随时恢复原来的歌词），并清除之前的歌词对齐。
+     * [note] 写进 [re:] 标签，说明来源。
+     */
+    suspend fun aiSaveLyrics(track: Track, lyrics: com.yang.jianyin.lyrics.Lyrics, note: String) {
+        val lrc = "[re:简音 $note]\n" + com.yang.jianyin.lyrics.LrcParser.toStandardLrc(lyrics)
+        c.lyrics.saveEditedRaw(track, lrc) ?: throw AiException("保存歌词失败")
+        resetLyricSync(track.id)
+    }
+
+    private fun formatMmSs(ms: Long): String = String.format(java.util.Locale.US, "%d:%02d", ms / 60_000, (ms / 1000) % 60)
 
     /** 设置（或清除）歌词文件夹 */
     fun setLyricsFolder(uri: String?) {

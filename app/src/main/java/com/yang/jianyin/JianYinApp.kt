@@ -195,7 +195,12 @@ class AppContainer(context: Context) {
     /** AI（DeepSeek）：默认关闭，在设置里开启并填写 Key 后才会联网 */
     val aiSettings = AiSettings(appContext)
     val deepSeek = DeepSeekClient(aiSettings)
-    val ai = AiService(deepSeek, AiDao(database), appScope).also { it.introPrompt = { settings.aiIntroPrompt.value } }
+    val ai = AiService(deepSeek, AiDao(database), appScope, appContext.getSharedPreferences("ai_usage", Context.MODE_PRIVATE)).also { it.introPrompt = { settings.aiIntroPrompt.value } }
+
+    /** AI 识别歌词：阿里云百炼 千问语音识别，默认关闭 */
+    val asrSettings = com.yang.jianyin.ai.AsrSettings(appContext)
+    val qwenAsr = com.yang.jianyin.ai.QwenAsrClient(asrSettings)
+    val asrCache = com.yang.jianyin.ai.AsrCache(appContext)
 
     /** AI 播客：DeepSeek 写剧本 + 火山引擎语音播客合成，默认关闭 */
     val aiPodcast = AiPodcast(

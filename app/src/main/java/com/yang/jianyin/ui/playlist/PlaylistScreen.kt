@@ -39,6 +39,7 @@ import com.yang.jianyin.ui.components.TrackList
 import com.yang.jianyin.data.QueueSource
 import com.yang.jianyin.ui.components.playAllHeader
 import com.yang.jianyin.ui.components.PlaylistEqDialog
+import com.yang.jianyin.ui.components.AppMenuItem
 
 /** 歌单详情；右上角"调整顺序"进入拖动排序模式 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -116,21 +117,21 @@ fun PlaylistScreen(
                                 Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "更多")
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
+                                AppMenuItem(
                                     text = { Text("调整顺序") },
                                     enabled = tracks.size > 1,
                                     onClick = { menuOpen = false; startReorder() },
                                 )
-                                DropdownMenuItem(text = { Text("重命名") }, onClick = { menuOpen = false; renaming = true })
-                                DropdownMenuItem(text = { Text("均衡器") }, onClick = { menuOpen = false; eqOpen = true })
-                                DropdownMenuItem(
+                                AppMenuItem(text = { Text("重命名") }, onClick = { menuOpen = false; renaming = true })
+                                AppMenuItem(text = { Text("均衡器") }, onClick = { menuOpen = false; eqOpen = true })
+                                AppMenuItem(
                                     text = { Text(if (summary?.hiddenInLibrary == true) "在歌曲库中显示" else "在歌曲库中隐藏") },
                                     onClick = {
                                         menuOpen = false
                                         summary?.let { vm.setPlaylistHidden(it.id, !it.hiddenInLibrary) }
                                     },
                                 )
-                                DropdownMenuItem(text = { Text("删除歌单") }, onClick = { menuOpen = false; deleting = true })
+                                AppMenuItem(text = { Text("删除歌单") }, onClick = { menuOpen = false; deleting = true })
                             }
                         }
                     },
@@ -173,7 +174,7 @@ fun PlaylistScreen(
                     }
                 },
                 extraMenuItems = { track, close ->
-                    DropdownMenuItem(
+                    AppMenuItem(
                         text = { Text("从歌单移除") },
                         onClick = {
                             close()

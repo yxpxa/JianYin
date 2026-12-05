@@ -98,6 +98,7 @@ import com.yang.jianyin.lyrics.LyricLine
 import com.yang.jianyin.lyrics.Lyrics
 import com.yang.jianyin.ui.MainViewModel
 import com.yang.jianyin.ui.components.rememberPlaybackPosition
+import com.yang.jianyin.ui.components.AppMenuItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -127,7 +128,14 @@ internal val LYRICS_EDIT_HELP = listOf(
 )
 
 /** 逐句修改里的一行 */
-private class EditLine(val key: Int, initialTime: Long, text: String, val inserted: Boolean) {
+private class EditLine(
+    val key: Int,
+    initialTime: Long,
+    text: String,
+    val inserted: Boolean,
+    /** 原来的那一行（带逐字时间）：文字和时间都没改时原样保存，卡拉OK 逐字时间不丢 */
+    val source: LyricLine? = null,
+) {
     /** 打开（或上次保存）时的时间，用来标出改过时间的句子 */
     val originalTimeMs = initialTime
     var timeMs by mutableLongStateOf(initialTime)
@@ -199,13 +207,13 @@ fun LyricsEditorDialog(
         raw?.replace("\r\n", "\n")?.trim()?.takeIf { it.isNotEmpty() } ?: LrcParser.toStandardLrc(lyrics).trim()
     }
     var savedRaw by remember(track.id) { mutableStateOf(initialRaw) }
-    var savedLines by remember(track.id) { mutableStateOf(lyrics.lines.map { LyricLine(it.timeMs, it.text.trim()) }) }
+    var savedLines by remember(track.id) { mutableStateOf(lyrics.lines.map { it.copy(text = it.text.trim()) }) }
     var savedOnce by remember(track.id) { mutableStateOf(false) }
 
     // ---- 逐句 ----
     val lines = remember(track.id) {
         mutableStateListOf<EditLine>().apply {
-            lyrics.lines.forEachIndexed { i, l -> add(EditLine(i, l.timeMs, l.text, inserted = false)) }
+            lyrics.lines.forEachIndexed { i, l -> add(EditLine(i, l.timeMs, l.text, inserted = false, source = l.copy(text = l.text.trim()))) }
         }
     }
     var nextKey by remember(track.id) { mutableIntStateOf(lyrics.lines.size) }
@@ -229,7 +237,10 @@ fun LyricsEditorDialog(
     var confirmDiscard by remember { mutableStateOf(false) }
 
     fun currentLines(): List<LyricLine> =
-        lines.filter { !it.deleted }.sortedBy { it.timeMs }.map { LyricLine(it.timeMs, it.text.trim()) }
+        lines.filter { !it.deleted }.sortedBy { it.timeMs }.map { el ->
+            val src = el.source
+            if (src != null && src.timeMs == el.timeMs && src.text == el.text.trim()) src else LyricLine(el.timeMs, el.text.trim())
+        }
 
     val linesDirty = currentLines() != savedLines
     val rawDirty = rawText.text.trim() != savedRaw
@@ -367,7 +378,7 @@ fun LyricsEditorDialog(
                 vm.toast("原文里没有带时间的行，逐句页保持原样")
             } else {
                 lines.clear()
-                parsed.forEach { lines.add(EditLine(nextKey++, it.timeMs, it.text, inserted = false)) }
+                parsed.forEach { lines.add(EditLine(nextKey++, it.timeMs, it.text, inserted = false, source = it.copy(text = it.text.trim()))) }
                 selectedKey = null
             }
         }
@@ -407,8 +418,8 @@ fun LyricsEditorDialog(
         rawText = TextFieldValue(clean, TextRange(sel.start.coerceAtMost(clean.length), sel.end.coerceAtMost(clean.length)))
         val parsed = LrcParser.parse(clean)?.lines.orEmpty()
         lines.clear()
-        parsed.forEach { lines.add(EditLine(nextKey++, it.timeMs, it.text, inserted = false)) }
-        savedLines = parsed.map { LyricLine(it.timeMs, it.text.trim()) }
+        parsed.forEach { lines.add(EditLine(nextKey++, it.timeMs, it.text, inserted = false, source = it.copy(text = it.text.trim()))) }
+        savedLines = parsed.map { it.copy(text = it.text.trim()) }
         selectedKey = null
         savedOnce = true
         onSaved()
@@ -482,7 +493,7 @@ fun LyricsEditorDialog(
                             )
                         }
                         DropdownMenu(expanded = shareOpen, onDismissRequest = { shareOpen = false }) {
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text("发给微信好友：歌词文字") },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
                                 onClick = {
@@ -490,7 +501,7 @@ fun LyricsEditorDialog(
                                     shareToWeChat(asFile = false)
                                 },
                             )
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text("发给微信好友：LRC 文件") },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
                                 onClick = {
@@ -519,7 +530,7 @@ fun LyricsEditorDialog(
                                 )
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
+                                AppMenuItem(
                                     text = { Text("恢复原来的歌词") },
                                     leadingIcon = { Icon(painterResource(R.drawable.ic_refresh), contentDescription = null) },
                                     onClick = {

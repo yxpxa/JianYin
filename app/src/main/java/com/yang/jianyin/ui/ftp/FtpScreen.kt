@@ -75,6 +75,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import com.yang.jianyin.ui.components.IconTile
+import com.yang.jianyin.ui.components.AppMenuItem
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -147,7 +148,7 @@ fun FtpScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit, onBack: () -
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             // 在文件夹里时：播放整个文件夹、刷新
                             if (server != null && path != null) {
-                                DropdownMenuItem(
+                                AppMenuItem(
                                     text = { Text("播放整个文件夹（含子文件夹）") },
                                     leadingIcon = { Icon(painterResource(R.drawable.ic_play), contentDescription = null) },
                                     onClick = {
@@ -155,7 +156,7 @@ fun FtpScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit, onBack: () -
                                         vm.playFtpFolder(server.id, path, vm.ftpSourceLabel(server, path))
                                     },
                                 )
-                                DropdownMenuItem(
+                                AppMenuItem(
                                     text = { Text("刷新") },
                                     leadingIcon = { Icon(painterResource(R.drawable.ic_refresh), contentDescription = null) },
                                     onClick = {
@@ -164,7 +165,7 @@ fun FtpScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit, onBack: () -
                                     },
                                 )
                             }
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text("在线播放（不缓存）") },
                                 leadingIcon = {
                                     Checkbox(checked = onlineOnly, onCheckedChange = null)
@@ -174,7 +175,7 @@ fun FtpScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit, onBack: () -
                                     vm.setFtpOnlineOnly(!onlineOnly)
                                 },
                             )
-                            DropdownMenuItem(
+                            AppMenuItem(
                                 text = { Text("查看缓存（%.0f MB）".format(cacheBytes / 1048576.0)) },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_download), contentDescription = null) },
                                 onClick = {
@@ -321,8 +322,8 @@ private fun ServerList(
                         Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "更多", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("编辑") }, onClick = { menu = false; onEdit(s) })
-                        DropdownMenuItem(text = { Text("删除") }, onClick = { menu = false; onDelete(s) })
+                        AppMenuItem(text = { Text("编辑") }, onClick = { menu = false; onEdit(s) })
+                        AppMenuItem(text = { Text("删除") }, onClick = { menu = false; onDelete(s) })
                     }
                 }
             }

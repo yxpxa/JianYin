@@ -12,6 +12,36 @@ import java.net.URL
 /** 可以直接显示给用户的错误 */
 class AiException(message: String) : Exception(message)
 
+/** 一次 AI 调用消耗的 tokens（DeepSeek 返回的 usage） */
+data class AiUsage(
+    val promptTokens: Int,
+    val completionTokens: Int,
+    /** 输入里命中缓存的部分（更便宜） */
+    val cacheHitTokens: Int = 0,
+) {
+    val totalTokens: Int get() = promptTokens + completionTokens
+
+    operator fun plus(o: AiUsage) = AiUsage(promptTokens + o.promptTokens, completionTokens + o.completionTokens, cacheHitTokens + o.cacheHitTokens)
+
+    /** "1,234 tokens（输入 300 · 输出 934）" */
+    fun label(): String = String.format(java.util.Locale.US, "%,d tokens（输入 %,d · 输出 %,d）", totalTokens, promptTokens, completionTokens)
+
+    fun encode(): String = "$promptTokens,$completionTokens,$cacheHitTokens"
+
+    companion object {
+        fun decode(s: String?): AiUsage? {
+            val p = s?.split(',')?.mapNotNull { it.toIntOrNull() } ?: return null
+            return if (p.size >= 2) AiUsage(p[0], p[1], p.getOrElse(2) { 0 }) else null
+        }
+
+        fun from(json: JSONObject?): AiUsage? {
+            json ?: return null
+            if (!json.has("prompt_tokens") && !json.has("completion_tokens")) return null
+            return AiUsage(json.optInt("prompt_tokens"), json.optInt("completion_tokens"), json.optInt("prompt_cache_hit_tokens"))
+        }
+    }
+}
+
 /**
  * DeepSeek 接口（OpenAI 兼容格式），只用系统自带的 HttpURLConnection 和 org.json，不引入第三方库。
  * 所有请求都要求 AI 返回 JSON（response_format = json_object），方便程序解析。
@@ -22,17 +52,23 @@ class DeepSeekClient(private val settings: AiSettings) {
      * 发送一次对话，返回 AI 输出的 JSON。
      * 网络错误、服务器错误、返回空内容时自动重试一次。
      */
-    suspend fun chatJson(system: String, user: String, maxTokens: Int, temperature: Double? = null): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun chatJson(system: String, user: String, maxTokens: Int, temperature: Double? = null): JSONObject =
+        chatJsonWithUsage(system, user, maxTokens, temperature).first
+
+    /** 同 [chatJson]，同时返回这次消耗的 tokens（重试时累加；服务器没返回时为 null） */
+    suspend fun chatJsonWithUsage(system: String, user: String, maxTokens: Int, temperature: Double? = null): Pair<JSONObject, AiUsage?> = withContext(Dispatchers.IO) {
         val cfg = settings.config.value
         if (!cfg.enabled) throw AiException("AI 文字未开启，请到 设置 → AI 文字 中开启")
         if (cfg.apiKey.isBlank()) throw AiException("请先在 设置 → AI 文字 中填写 API Key")
 
         var lastError: Exception = AiException("请求失败")
+        var usage: AiUsage? = null
         repeat(MAX_ATTEMPTS) {
             try {
-                val content = request(cfg, system, user, maxTokens, temperature)
+                val (content, u) = request(cfg, system, user, maxTokens, temperature)
+                if (u != null) usage = usage?.plus(u) ?: u
                 val json = parseJson(content)
-                if (json != null) return@withContext json
+                if (json != null) return@withContext json to usage
                 lastError = AiException("AI 返回的内容无法识别，请重试")
             } catch (e: AiException) {
                 throw e // Key 无效、余额不足等，重试也没用
@@ -116,7 +152,7 @@ class DeepSeekClient(private val settings: AiSettings) {
         }
     }
 
-    private fun request(cfg: AiConfig, system: String, user: String, maxTokens: Int, temperature: Double?): String {
+    private fun request(cfg: AiConfig, system: String, user: String, maxTokens: Int, temperature: Double?): Pair<String, AiUsage?> {
         val body = JSONObject().apply {
             put("model", cfg.model)
             put(
@@ -162,11 +198,13 @@ class DeepSeekClient(private val settings: AiSettings) {
                 }
             }
 
-            return JSONObject(text)
+            val root = JSONObject(text)
+            val content = root
                 .getJSONArray("choices")
                 .getJSONObject(0)
                 .getJSONObject("message")
                 .optString("content", "")
+            return content to AiUsage.from(root.optJSONObject("usage"))
         } finally {
             conn.disconnect()
         }

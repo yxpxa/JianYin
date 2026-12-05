@@ -16,7 +16,13 @@ import java.util.Collections
 data class AiPlaylistResult(val name: String, val tracks: List<Track>)
 
 /** AI 介绍 */
-data class AiIntro(val song: String, val artist: String, val album: String)
+data class AiIntro(
+    val song: String,
+    val artist: String,
+    val album: String,
+    /** 生成这份介绍消耗的 tokens（旧版本生成的没有记录） */
+    val usage: AiUsage? = null,
+)
 
 /**
  * AI 功能：给当前歌曲打标签、一句话生成歌单（自动歌单）、歌曲/歌手/专辑介绍。
@@ -30,6 +36,8 @@ class AiService(
     private val client: DeepSeekClient,
     private val dao: AiDao,
     private val appScope: CoroutineScope,
+    /** 记录 AI 介绍消耗的 tokens（按歌曲 id） */
+    private val usagePrefs: android.content.SharedPreferences? = null,
 ) {
     private val _tags = MutableStateFlow<Map<Long, List<String>>>(emptyMap())
     /** 歌曲 id → 标签（AI 打的或用户改过的） */
@@ -137,7 +145,12 @@ class AiService(
     // ======================= 介绍 =======================
 
     /** 歌曲信息改了：删掉旧的介绍缓存，下次按新信息重新生成 */
-    suspend fun forgetIntro(trackId: Long): Unit = withContext(Dispatchers.IO) { dao.deleteIntro(trackId) }
+    suspend fun forgetIntro(trackId: Long): Unit = withContext(Dispatchers.IO) {
+        dao.deleteIntro(trackId)
+        usagePrefs?.edit()?.remove("intro_$trackId")?.apply()
+    }
+
+    private fun introUsage(trackId: Long): AiUsage? = AiUsage.decode(usagePrefs?.getString("intro_$trackId", null))
 
     /**
      * 歌曲/歌手/专辑介绍。结果缓存在数据库，同一首歌只请求一次（除非点"重新生成"）。
@@ -146,6 +159,7 @@ class AiService(
     /** 本地保存过的介绍（不联网；没有或全是"暂无"时返回 null） */
     suspend fun cachedIntro(trackId: Long): AiIntro? = withContext(Dispatchers.IO) {
         dao.getIntro(trackId)?.takeUnless { it.song == NO_INFO && it.artist == NO_INFO && it.album == NO_INFO }
+            ?.copy(usage = introUsage(trackId))
     }
 
     /** 用户自定义的介绍提示词（null = 默认），由 AppContainer 设置 */
@@ -156,7 +170,7 @@ class AiService(
         if (!refresh) {
             withContext(Dispatchers.IO) { dao.getIntro(track.id) }
                 ?.takeUnless { it.song == NO_INFO && it.artist == NO_INFO && it.album == NO_INFO }
-                ?.let { return it }
+                ?.let { return it.copy(usage = introUsage(track.id)) }
         }
         val info = JSONObject()
             .put("title", track.title)
@@ -164,7 +178,7 @@ class AiService(
             .put("album", track.album ?: "未知")
         // 规则可以由用户改（播放页第三页"调整提示词"），返回格式固定附加在后面，改坏了也能解析
         val rules = introPrompt()?.takeIf { it.isNotBlank() } ?: DEFAULT_INTRO_PROMPT
-        val json = client.chatJson(
+        val (json, usage) = client.chatJsonWithUsage(
             system = rules + "\n\n" + INTRO_FORMAT,
             user = "请介绍这首歌，按 json 格式返回：$info",
             maxTokens = 1500,
@@ -173,8 +187,14 @@ class AiService(
             song = json.optString("song").trim().ifEmpty { NO_INFO },
             artist = json.optString("artist").trim().ifEmpty { NO_INFO },
             album = json.optString("album").trim().ifEmpty { NO_INFO },
+            usage = usage,
         )
-        withContext(Dispatchers.IO) { dao.saveIntro(track.id, intro) }
+        withContext(Dispatchers.IO) {
+            dao.saveIntro(track.id, intro)
+            usagePrefs?.edit()?.apply {
+                if (usage != null) putString("intro_${track.id}", usage.encode()) else remove("intro_${track.id}")
+            }?.apply()
+        }
         return intro
     }
 

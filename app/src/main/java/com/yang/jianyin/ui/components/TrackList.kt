@@ -111,28 +111,28 @@ fun TrackList(
     // 每首歌的 ⋮ 菜单（列表和宫格共用）
     val menuFor: @Composable ColumnScope.(Track, () -> Unit) -> Unit = { track, close ->
         val isFavorite = track.id in favorites
-        DropdownMenuItem(
+        AppMenuItem(
             text = { Text(if (isFavorite) "取消喜欢" else "加入我喜欢") },
             onClick = {
                 close()
                 vm.toggleFavorite(track.id)
             },
         )
-        DropdownMenuItem(
+        AppMenuItem(
             text = { Text("下一首播放") },
             onClick = {
                 close()
                 vm.playNext(track)
             },
         )
-        DropdownMenuItem(
+        AppMenuItem(
             text = { Text("添加到播放队列") },
             onClick = {
                 close()
                 vm.addToQueue(track)
             },
         )
-        DropdownMenuItem(
+        AppMenuItem(
             text = { Text("添加到歌单…") },
             onClick = {
                 close()
@@ -141,7 +141,7 @@ fun TrackList(
         )
         extraMenuItems?.invoke(this, track, close)
         if (aiConfig.enabled) {
-            DropdownMenuItem(
+            AppMenuItem(
                 text = { Text("AI 介绍") },
                 onClick = {
                     close()
@@ -151,7 +151,7 @@ fun TrackList(
         }
         if (podcastConfig.enabled) {
             val muted = track.id in podcastMuted
-            DropdownMenuItem(
+            AppMenuItem(
                 text = { Text(if (muted) "恢复 $PODCAST_NAME" else "不播 $PODCAST_NAME") },
                 onClick = {
                     close()
@@ -159,7 +159,7 @@ fun TrackList(
                 },
             )
         }
-        DropdownMenuItem(
+        AppMenuItem(
             text = { Text("均衡器…") },
             onClick = {
                 close()
@@ -167,7 +167,7 @@ fun TrackList(
             },
         )
         if (!track.isRemote) {
-            DropdownMenuItem(
+            AppMenuItem(
                 text = { Text("编辑歌曲信息") },
                 onClick = {
                     close()
@@ -175,7 +175,7 @@ fun TrackList(
                 },
             )
         }
-        DropdownMenuItem(
+        AppMenuItem(
             text = { Text("歌曲详情") },
             onClick = {
                 close()
