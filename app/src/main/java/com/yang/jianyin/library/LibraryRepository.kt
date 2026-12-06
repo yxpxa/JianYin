@@ -23,6 +23,11 @@ data class ScanResult(
     val added: Int,
     val removed: Int,
     val filtered: Int,
+    /** 这次新交给系统收录的音频文件数（"重新扫描"时先把手机存储走一遍找出来的） */
+    val newlyIndexed: Int = 0,
+    /** 在含 .nomedia 的文件夹里、系统不收录的音频文件数 */
+    val noMedia: Int = 0,
+    val noMediaFolders: List<String> = emptyList(),
 )
 
 sealed interface ScanState {
@@ -105,12 +110,20 @@ class LibraryRepository(
         _playlists.value = collectionDao.playlists()
     }
 
-    /** 重新扫描手机里的音乐并同步到数据库。同一时间只会跑一个扫描。 */
-    suspend fun scan() {
+    /**
+     * 重新扫描手机里的音乐并同步到数据库。同一时间只会跑一个扫描。
+     * [findNew]：先把手机存储走一遍，把系统媒体库还没收录的音频文件交给系统（手动"重新扫描"时用，要几秒）。
+     */
+    suspend fun scan(findNew: Boolean = false) {
         if (scanLock.isLocked) return
         scanLock.withLock {
             _scanState.value = ScanState.Scanning
             try {
+                val found = if (findNew) {
+                    withContext(Dispatchers.IO) { MediaScan.findAndIndex(scanner.context, scanner.indexedPaths()) }
+                } else {
+                    null
+                }
                 val result = withContext(dbDispatcher) {
                     val all = scanner.queryAll()
                     val kept = all.filter(ScanFilter::accept)
@@ -127,9 +140,15 @@ class LibraryRepository(
                         added = sync.added,
                         removed = sync.removed,
                         filtered = all.size - kept.size,
+                        newlyIndexed = found?.indexed?.size ?: 0,
+                        noMedia = found?.noMedia ?: 0,
+                        noMediaFolders = found?.noMediaFolders.orEmpty(),
                     )
                 }
                 _scanState.value = ScanState.Done(result)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _scanState.value = ScanState.Idle
+                throw e
             } catch (e: Exception) {
                 _scanState.value = ScanState.Failed(e.message ?: e.javaClass.simpleName)
             }

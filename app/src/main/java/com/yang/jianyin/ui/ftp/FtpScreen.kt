@@ -356,7 +356,10 @@ private fun FolderView(
         vm.browseFtp(server.id, path)
             .onSuccess { folder = it }
             // 有上次的内容时只提示，不把列表换成错误页
-            .onFailure { e -> if (folder == null) error = e.message ?: "连接失败" else vm.toast("刷新失败：${e.message}") }
+            .onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) return@LaunchedEffect
+                if (folder == null) error = e.message ?: "连接失败" else vm.toast("刷新失败：${e.message}")
+            }
     }
 
     val innerPadding = PaddingValues(

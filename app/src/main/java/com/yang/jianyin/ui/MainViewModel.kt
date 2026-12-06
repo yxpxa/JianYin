@@ -243,7 +243,17 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     suspend fun ftpStorage(): Triple<Long, Long, Long> = withContext(Dispatchers.IO) { c.ftpMedia.storage() }
 
     suspend fun browseFtp(serverId: Long, path: String): Result<FtpFolder> =
-        runCatching { c.remoteTracks.browse(serverId, path) }
+        try {
+            Result.success(c.remoteTracks.browse(serverId, path))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // 离开页面时协程被取消，不是刷新失败，不要提示（以前会弹"The coroutine was canceled…"）
+            throw e
+        } catch (e: Exception) {
+            // 被包装过的取消也不算失败
+            val cancel = generateSequence(e.cause) { it.cause }.firstOrNull { it is kotlinx.coroutines.CancellationException }
+            if (cancel != null) throw cancel
+            Result.failure(e)
+        }
 
     /** 播放整个文件夹（含子文件夹）；[name] 是播放页顶部显示的来源名 */
     fun playFtpFolder(serverId: Long, path: String, name: String) {
@@ -429,11 +439,42 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    /** 重新扫描：先找出系统还没收录的新歌交给系统，再同步曲库 */
     fun rescan() {
         viewModelScope.launch {
-            scanAndRemember()
+            scanAndRemember(findNew = true)
             c.lyrics.invalidate() // 顺便刷新歌词（可能新放了 .lrc 文件）
             c.lyricsSearch.refreshAll()
+        }
+    }
+
+    /**
+     * 扫描指定文件夹（含子文件夹）：在系统文件夹选择器里选的，适合新建的文件夹。
+     * 把里面的音频文件全部交给系统重新读取，再同步曲库，并说明为什么有的没进曲库。
+     */
+    fun scanPickedFolder(absPath: String) {
+        viewModelScope.launch {
+            val name = absPath.trimEnd('/').substringAfterLast('/').ifEmpty { absPath }
+            toast("正在扫描「$name」…")
+            val beforeIds = library.allTracks.value.map { it.id }.toSet()
+            val files = MediaScan.scanFolder(c.appContext, absPath, recursive = true)
+            scanAndRemember()
+            c.lyrics.invalidate()
+            c.lyricsSearch.refreshAll()
+            if (library.scanState.value is ScanState.Done) library.consumeScanState() else return@launch
+            val prefix = absPath.trimEnd('/') + "/"
+            val inFolder = library.allTracks.value.filter { it.path.startsWith(prefix) }
+            val added = inFolder.count { it.id !in beforeIds }
+            val noMedia = java.io.File(absPath, ".nomedia").exists()
+            toast(
+                when {
+                    files == 0 -> "「$name」里没有找到音乐文件（mp3、flac、m4a 等）"
+                    noMedia -> "「$name」里有 .nomedia 文件，系统不收录这个文件夹的音频；删掉 .nomedia 后再扫描"
+                    inFolder.isEmpty() -> "「$name」找到 ${files.coerceAtLeast(0)} 个音频文件，但都没进曲库：可能短于 30 秒，或在录音、铃声等被过滤的文件夹"
+                    added > 0 -> "「$name」新增 $added 首，共 ${inFolder.size} 首"
+                    else -> "「$name」已扫描，共 ${inFolder.size} 首"
+                },
+            )
         }
     }
 
@@ -461,8 +502,8 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    private suspend fun scanAndRemember() {
-        library.scan()
+    private suspend fun scanAndRemember(findNew: Boolean = false) {
+        library.scan(findNew)
         if (library.scanState.value is ScanState.Done) {
             settings.scanRulesVersion = AppSettings.SCAN_RULES_VERSION
         }

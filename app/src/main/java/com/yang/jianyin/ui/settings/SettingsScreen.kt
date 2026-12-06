@@ -385,6 +385,18 @@ fun SettingsScreen(
             // ---------------- 音乐库 ----------------
             SectionTitle("音乐库")
             SettingItem("重新扫描", value = "${tracks.size} 首", onClick = vm::rescan)
+            // 扫描指定文件夹（含子文件夹）：新建的文件夹系统没收录时用；只用来定位路径，不需要长期授权
+            val scanFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                val docId = uri?.let { runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull() } ?: return@rememberLauncherForActivityResult
+                val path = when {
+                    docId.startsWith("primary:") ->
+                        android.os.Environment.getExternalStorageDirectory().absolutePath + "/" + docId.removePrefix("primary:")
+                    docId.contains(':') -> "/storage/" + docId.substringBefore(':') + "/" + docId.substringAfter(':')
+                    else -> null
+                }
+                if (path == null) vm.toast("无法识别这个文件夹，请选手机存储或 SD 卡里的文件夹") else vm.scanPickedFolder(path.trimEnd('/'))
+            }
+            SettingItem("扫描指定文件夹", onClick = { scanFolderPicker.launch(null) })
             SettingItem("FTP 缓存上限", value = "$ftpCacheGb GB", onClick = { editingCache = true })
             SettingItem(
                 title = "重复歌曲",

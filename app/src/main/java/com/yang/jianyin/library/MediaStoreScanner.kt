@@ -8,7 +8,7 @@ import com.yang.jianyin.data.Track
  * 从系统媒体库（MediaStore）读取全部音频，并修复标签乱码。
  * 系统已经扫描并解析过标签，这里只是查询，几百首歌一般不到一秒。
  */
-class MediaStoreScanner(private val context: Context) {
+class MediaStoreScanner(val context: Context) {
 
     @Suppress("DEPRECATION") // DATA（文件路径）列已标记废弃，但仍可读取，按文件夹过滤需要它
     fun queryAll(): List<Track> {
@@ -76,6 +76,18 @@ class MediaStoreScanner(private val context: Context) {
             }
         }
         return result
+    }
+
+    /** 系统媒体库里已收录的全部音频文件路径（不论长短、是否被过滤），用来找出还没收录的文件 */
+    @Suppress("DEPRECATION")
+    fun indexedPaths(): Set<String> {
+        val out = HashSet<String>()
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Audio.Media.DATA), null, null, null,
+            )?.use { c -> while (c.moveToNext()) c.getString(0)?.let(out::add) }
+        }
+        return out
     }
 
     /** 去掉空白和系统占位符 "<unknown>" */

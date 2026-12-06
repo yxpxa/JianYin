@@ -156,6 +156,11 @@ fun HomeScreen(
                 val dupText = buildList {
                     if (dup.exactCopyCount > 0) add("${dup.exactCopyCount} 首完全相同的已自动去重")
                     if (dup.unresolvedCount > 0) add("${dup.unresolvedCount} 组同名歌曲待选择（设置 › 重复歌曲）")
+                    if (r.newlyIndexed > 0) add("找到 ${r.newlyIndexed} 个系统还没收录的音频文件，已收录")
+                    if (r.noMedia > 0) {
+                        val where = r.noMediaFolders.joinToString("、") { it.trimEnd('/').substringAfterLast('/') }
+                        add("${r.noMedia} 个音频文件所在文件夹有 .nomedia（$where），系统不收录，删掉 .nomedia 后再扫描")
+                    }
                 }.joinToString("；")
                 vm.toast(
                     "扫描完成：共 ${r.total} 首（新增 ${r.added}，移除 ${r.removed}，过滤 ${r.filtered} 个非歌曲音频）" +
@@ -191,6 +196,16 @@ fun HomeScreen(
                     actions = {
                         IconButton(onClick = onOpenSearch, enabled = hasPermission) {
                             Icon(painterResource(R.drawable.ic_search), contentDescription = "搜索")
+                        }
+                        if (tab == 3) {
+                            // 文件夹页：重新扫描（扫描中显示转圈）
+                            IconButton(onClick = vm::rescan, enabled = hasPermission && !scanning) {
+                                if (scanning) {
+                                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                } else {
+                                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = "重新扫描")
+                                }
+                            }
                         }
                         if (tab == 0) {
                             val extractAudio = rememberExtractAudio(vm)
@@ -931,10 +946,15 @@ private fun FoldersTab(vm: MainViewModel, padding: PaddingValues, active: Boolea
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        // 点歌曲就能播放，这里不放"播放"按钮，只显示首数（靠右）
+                        Text(
+                            "共 ${tracks.size} 首",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
                     }
-                }
-                playAllHeader(tracks.size) {
-                    vm.playAll(tracks, source)
                 }
             },
         )
