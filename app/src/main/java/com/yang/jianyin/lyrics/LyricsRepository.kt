@@ -137,6 +137,8 @@ class LyricsRepository(
         if (!allowOnline || !settings.onlineLyrics.value) {
             return@withContext LyricsResult.NOT_FOUND // 不缓存，打开在线搜索后能再查
         }
+        // 有声内容（讲解、朗读等）不在线搜歌词：容易搜到同名歌曲的歌词；需要文字稿可以用"AI 识别歌词"
+        if (track.spoken) return@withContext LyricsResult.NOT_FOUND
         val notFoundMarker = File(downloadDir, "$key$NOT_FOUND_EXT")
         if (notFoundMarker.isFile && System.currentTimeMillis() - notFoundMarker.lastModified() < RETRY_AFTER_MS) {
             return@withContext LyricsResult.NOT_FOUND.also { cache.put(track.id, Entry(it)) }

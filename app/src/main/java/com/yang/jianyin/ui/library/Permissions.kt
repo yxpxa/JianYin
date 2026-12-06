@@ -32,6 +32,16 @@ object Permissions {
         }
     }.toTypedArray()
 
+    /** 列出手机里视频的权限（从视频提取音频用）：Android 13 起 READ_MEDIA_VIDEO，14 起也可以只允许部分视频 */
+    fun videoPermissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE ->
+            arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun hasVideo(context: Context): Boolean = videoPermissions().any { granted(context, it) }
+
     /** 打开本 App 的系统设置页（用户之前点了"拒绝且不再询问"时用） */
     fun openAppSettings(context: Context) {
         val intent = Intent(

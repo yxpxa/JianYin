@@ -215,6 +215,28 @@ class AppSettings(context: Context) {
         _ftpCacheGb.value = v
     }
 
+    // ---- 从视频提取音频 ----
+
+    /** 保存位置（SaveTarget.encode()）；null = 自动（曲库里歌最多、能直接写入的文件夹，否则 Music） */
+    var extractTarget: String?
+        get() = prefs.getString(KEY_EXTRACT_TARGET, null)
+        set(value) = prefs.edit { if (value == null) remove(KEY_EXTRACT_TARGET) else putString(KEY_EXTRACT_TARGET, value) }
+
+    /** 上次填的作者 */
+    var extractArtist: String
+        get() = prefs.getString(KEY_EXTRACT_ARTIST, "").orEmpty()
+        set(value) = prefs.edit { putString(KEY_EXTRACT_ARTIST, value) }
+
+    /** 上次选的歌单（-1 = 不加入） */
+    var extractPlaylistId: Long
+        get() = prefs.getLong(KEY_EXTRACT_PLAYLIST, -1L)
+        set(value) = prefs.edit { putLong(KEY_EXTRACT_PLAYLIST, value) }
+
+    /** 截取视频画面当封面 */
+    var extractCover: Boolean
+        get() = prefs.getBoolean(KEY_EXTRACT_COVER, true)
+        set(value) = prefs.edit { putBoolean(KEY_EXTRACT_COVER, value) }
+
     /** 睡眠定时"自定义"上次选的分钟数（1–480，默认 20） */
     var sleepCustomMinutes: Int
         get() = prefs.getInt(KEY_SLEEP_CUSTOM_MINUTES, 20).coerceIn(1, 480)
@@ -451,6 +473,10 @@ class AppSettings(context: Context) {
         private const val KEY_FTP_ONLINE_ONLY = "ftp_online_only"
         private const val KEY_FTP_CACHE_GB = "ftp_cache_gb"
         private const val KEY_SLEEP_CUSTOM_MINUTES = "sleep_custom_minutes"
+        private const val KEY_EXTRACT_TARGET = "extract_target"
+        private const val KEY_EXTRACT_ARTIST = "extract_artist"
+        private const val KEY_EXTRACT_PLAYLIST = "extract_playlist"
+        private const val KEY_EXTRACT_COVER = "extract_cover"
         private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
         private const val KEY_SCAN_RULES_VERSION = "scan_rules_version"
         private const val KEY_SORT_ORDER = "sort_order"

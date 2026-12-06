@@ -6,6 +6,9 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- 从视频提取音频：列出手机里的视频（Android 13+；14+ 可只允许部分视频） -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
     <!-- 后台播放：前台服务 + 通知栏播放控件 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

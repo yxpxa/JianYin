@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -205,7 +207,8 @@ fun LyricsView(
                         style = MaterialTheme.typography.bodyLarge,
                         fontSize = fontSize.sp,
                         lineHeight = (fontSize * 1.4f).sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        // 卡拉OK 时整句不加粗，唱过的字在扫过时加粗（见 drawKaraokeSweep）
+                        fontWeight = if (active && !karaokeLine) FontWeight.Bold else FontWeight.Normal,
                         color = when {
                             karaokeLine -> unsungColor
                             active -> MaterialTheme.colorScheme.primary
@@ -234,7 +237,7 @@ fun LyricsView(
                                     val layout = layoutRef[0] ?: return@drawWithContent
                                     val pos = if (latestPlaying) framePosition.longValue else latestPosition
                                     val progress = timing!!.progressAt(latestSync.lyricTimeAt(pos))
-                                    drawKaraokeSweep(layout, progress, sungColor, 18.dp.toPx())
+                                    drawKaraokeSweep(layout, progress, sungColor, 18.dp.toPx(), 0.9.dp.toPx())
                                 } else Modifier,
                             ),
                     )
@@ -297,9 +300,11 @@ private fun syncLabel(sync: LyricSync): String {
 /**
  * 卡拉OK 扫过：已唱完的视觉行整行染色；正在唱的视觉行从左边染到当前位置，边缘 [featherPx] 宽渐变过渡。
  * [progress] 是"唱到第几个字"（带小数），由 [com.yang.jianyin.lyrics.KaraokeTiming.progressAt] 给出。
- * 歌词换行成两行时也能正确地先扫完第一行再扫第二行。
+ * 歌词换行成两行时也能正确地先扫完第一行再扫第二行。唱过的字描边 [boldPx] 显示为加粗。
  */
-private fun DrawScope.drawKaraokeSweep(layout: TextLayoutResult, progress: Float, color: Color, featherPx: Float) {
+private fun DrawScope.drawKaraokeSweep(layout: TextLayoutResult, progress: Float, color: Color, featherPx: Float, boldPx: Float) {
+    // 唱过的字加粗：同一份排版再描一圈边（不重新排版，字的位置不变）
+    val bold = Stroke(width = boldPx, join = StrokeJoin.Round)
     val n = layout.layoutInput.text.length
     if (n == 0 || progress <= 0f) return
     val w = size.width
@@ -315,6 +320,7 @@ private fun DrawScope.drawKaraokeSweep(layout: TextLayoutResult, progress: Float
         clipRect(left = 0f, top = top, right = w, bottom = bottom) {
             if (li < curLine) {
                 drawText(layout, color = color)
+                drawText(layout, color = color, drawStyle = bold)
             } else {
                 val box = layout.getBoundingBox(ci)
                 val x = box.left + (box.right - box.left) * frac
@@ -330,6 +336,7 @@ private fun DrawScope.drawKaraokeSweep(layout: TextLayoutResult, progress: Float
                     endX = w,
                 )
                 drawText(layout, brush = brush)
+                drawText(layout, brush = brush, drawStyle = bold)
             }
         }
     }

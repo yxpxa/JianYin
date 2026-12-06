@@ -97,6 +97,7 @@ import com.yang.jianyin.lyrics.LrcParser
 import com.yang.jianyin.lyrics.LyricLine
 import com.yang.jianyin.lyrics.Lyrics
 import com.yang.jianyin.ui.MainViewModel
+import com.yang.jianyin.ui.components.ThinSeekBar
 import com.yang.jianyin.ui.components.rememberPlaybackPosition
 import com.yang.jianyin.ui.components.AppMenuItem
 import kotlinx.coroutines.delay
@@ -116,7 +117,7 @@ internal val LYRICS_EDIT_HELP = listOf(
     "正在唱的那句时间显示为彩色，列表自动跟着滚动；正在输入或手动滚到别处时不跟随",
     "某一句时间不准：先点一下这句（底色变深表示选中），唱到这句时点底部\"同步\"，只把这一句的时间改成当前时间，其他句不动；选中自动移到下一句，可以接着点。点错了再同步一次，或退出不保存",
     "漏了一句：听到那句开始唱时点底部\"插入\"，在当前时间加一句空歌词；音乐继续播 5 秒让你听清，然后自动暂停，输入完点键盘上的\"完成\"或 ▶ 接着播",
-    "底部播放条：后退 5 秒、播放/暂停、前进 5 秒；只有修改正在播放的歌时才显示（从播放页打开）",
+    "底部播放条：上方细进度条可以点或拖动改进度（拖动时左边显示拖到的时间）；后退 5 秒、播放/暂停、前进 5 秒；只有修改正在播放的歌时才显示（从播放页打开）",
     "原文修改：整份歌词原文，可以改开头的说明、[ti:] 等标签和时间，也可以增删行；正在唱的那一行高亮，自动跟着滚动（正在输入时不滚动）",
     "带时间的行格式：[分:秒.百分秒]歌词，例如 [01:23.45]晴天；同一句可以有多个时间 [00:12.00][01:30.00]副歌",
     "原文里的\"打点\"：把光标放在某一行，唱到这句时点\"打点\"，这一行开头的时间换成当前时间（没有时间就加上），光标自动跳到下一行。可以把整首纯文字歌词粘贴进来，从第一句开始边听边点，一遍就同步好",
@@ -259,6 +260,8 @@ fun LyricsEditorDialog(
     val sync = remember(track.id) { vm.lyricSync(track.id) }
     val positionMs = rememberPlaybackPosition(state = state, readPosition = vm::currentPositionMs, intervalMs = 200L)
     val lyricNow = if (onTrack) sync.lyricTimeAt(positionMs) else -1L
+    // 拖动进度条时的预览位置
+    var scrubMs by remember { mutableStateOf<Long?>(null) }
     val currentKey = if (onTrack) lines.lastOrNull { !it.deleted && it.timeMs <= lyricNow }?.key else null
     val currentRaw = if (onTrack) rawIndex.times.lastOrNull { it.timeMs <= lyricNow } else null
 
@@ -750,7 +753,14 @@ fun LyricsEditorDialog(
 
                 // ---- 播放控制条 ----
                 if (onTrack) {
-                    HorizontalDivider()
+                    // 顶部细进度条：点或拖动改播放进度（拖动时左边时间显示拖到的位置）
+                    ThinSeekBar(
+                        positionMs = positionMs,
+                        durationMs = state.durationMs,
+                        onSeek = { vm.seekTo(it.coerceIn(0L, (state.durationMs - 500).coerceAtLeast(0L))) },
+                        onPreview = { scrubMs = it },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -759,7 +769,7 @@ fun LyricsEditorDialog(
                     ) {
                         Column(Modifier.width(76.dp)) {
                             Text(
-                                formatTime(lyricNow.coerceAtLeast(0L)),
+                                formatTime((scrubMs?.let { sync.lyricTimeAt(it) } ?: lyricNow).coerceAtLeast(0L)),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontFamily = FontFamily.Monospace,
                                 maxLines = 1,

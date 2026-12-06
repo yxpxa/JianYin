@@ -19,6 +19,19 @@ object MediaScan {
      * 扫描一个文件夹里的音频文件（不含子文件夹），最多等 20 秒。
      * 列不出文件时（个别系统限制）就把文件夹本身交给系统扫描。
      */
+    /** 让系统媒体库立即读取这几个文件，最多等 20 秒 */
+    suspend fun scanFiles(context: Context, paths: List<String>) {
+        if (paths.isEmpty()) return
+        withTimeoutOrNull(20_000) {
+            suspendCancellableCoroutine { cont ->
+                val left = AtomicInteger(paths.size)
+                MediaScannerConnection.scanFile(context, paths.toTypedArray(), null) { _, _ ->
+                    if (left.decrementAndGet() == 0 && cont.isActive) cont.resume(Unit)
+                }
+            }
+        }
+    }
+
     suspend fun scanFolder(context: Context, folder: String) {
         val paths = withContext(Dispatchers.IO) {
             runCatching {

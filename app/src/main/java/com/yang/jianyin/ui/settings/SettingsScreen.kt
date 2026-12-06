@@ -400,6 +400,17 @@ fun SettingsScreen(
                 value = if (excludedFolders.isEmpty()) "无" else "${excludedFolders.size} 个",
                 onClick = { showExcluded = true },
             )
+            val extractAudio = com.yang.jianyin.ui.library.rememberExtractAudio(vm)
+            SettingItem("从视频提取音频", onClick = extractAudio)
+            var showExtractLocation by remember { mutableStateOf(false) }
+            var extractLabel by remember { mutableStateOf(vm.extractTarget().label + if (vm.extractTargetIsAuto) "（自动）" else "") }
+            SettingItem("提取音频保存位置", value = extractLabel, onClick = { showExtractLocation = true })
+            if (showExtractLocation) {
+                com.yang.jianyin.ui.library.SaveLocationDialog(vm = vm, onDismiss = {
+                    showExtractLocation = false
+                    extractLabel = vm.extractTarget().label + if (vm.extractTargetIsAuto) "（自动）" else ""
+                })
+            }
 
             // ---------------- 后台播放 ----------------
             SectionTitle(

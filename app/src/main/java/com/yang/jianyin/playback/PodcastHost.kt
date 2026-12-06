@@ -205,6 +205,7 @@ class PodcastHost(
         val track = trackOf(id) ?: return
         if (track.durationMs in 1 until MIN_SONG_MS) return // 太短的歌不播
         if (podcast.isMuted(id)) return // 这首歌设置了"不播 AI 播客"（不计入频率）
+        if (track.spoken) return // 有声内容（讲解、朗读等）不插播
 
         songsSinceLast++
         if (songsSinceLast < cfg.frequency.every) return
@@ -257,6 +258,7 @@ class PodcastHost(
             val next = trackOf(nextId) ?: return@launch
             if (next.durationMs in 1 until MIN_SONG_MS) return@launch
             if (podcast.isMuted(nextId)) return@launch
+            if (next.spoken) return@launch
             podcast.prepareAsync(next)
         }
     }

@@ -72,8 +72,8 @@ class AiService(
                 .put("artist", track.artist ?: "")
                 .put("album", track.album ?: "")
             val json = client.chatJson(
-                system = TAG_PROMPT,
-                user = "请为这首歌打标签，按 json 格式返回：$info",
+                system = if (track.spoken) SPOKEN_TAG_PROMPT else TAG_PROMPT,
+                user = if (track.spoken) "请为这段音频打标签，按 json 格式返回：$info" else "请为这首歌打标签，按 json 格式返回：$info",
                 maxTokens = 300,
             )
             val arr = json.optJSONArray("tags") ?: throw AiException("AI 返回格式不对，请重试")
@@ -177,10 +177,15 @@ class AiService(
             .put("artist", track.artist ?: "未知")
             .put("album", track.album ?: "未知")
         // 规则可以由用户改（播放页第三页"调整提示词"），返回格式固定附加在后面，改坏了也能解析
-        val rules = introPrompt()?.takeIf { it.isNotBlank() } ?: DEFAULT_INTRO_PROMPT
+        // 有声内容（讲解、朗读等）用单独的提示词：按内容 / 作者 / 背景介绍，不当歌曲
+        val rules = if (track.spoken) SPOKEN_INTRO_PROMPT else introPrompt()?.takeIf { it.isNotBlank() } ?: DEFAULT_INTRO_PROMPT
         val (json, usage) = client.chatJsonWithUsage(
             system = rules + "\n\n" + INTRO_FORMAT,
-            user = "请介绍这首歌，按 json 格式返回：$info",
+            user = if (track.spoken) {
+                "请介绍这段音频（从视频里提取，标题是视频标题，作者是视频作者），按 json 格式返回：$info"
+            } else {
+                "请介绍这首歌，按 json 格式返回：$info"
+            },
             maxTokens = 1500,
         )
         val intro = AiIntro(
@@ -213,17 +218,31 @@ class AiService(
             "情绪" to listOf("欢快", "伤感", "安静", "激昂", "浪漫", "治愈", "怀旧"),
             "节奏" to listOf("快歌", "中速", "慢歌"),
             "年代" to listOf("80年代以前", "80年代", "90年代", "00年代", "10年代", "20年代"),
+            "有声内容" to listOf("讲解", "朗读", "访谈", "演讲", "课程", "相声", "评书", "广播剧"),
+            "题材" to listOf("文学", "历史", "哲学", "科普", "财经", "教育", "生活", "其他题材"),
         )
+
+        /** 只给有声内容用的两类 */
+        private val SPOKEN_GROUPS = setOf("有声内容", "题材")
 
         private val TAG_PROMPT = buildString {
             appendLine("你是熟悉华语和欧美流行音乐的资深乐评人。根据歌名、歌手、专辑，为这首歌打标签。")
             appendLine("标签只能从下面的词表里选，每一类最多选 1 个（情绪可选 1-2 个）：")
-            for ((group, words) in TAG_VOCABULARY) appendLine("- $group：${words.joinToString("、")}")
+            for ((group, words) in TAG_VOCABULARY) if (group !in SPOKEN_GROUPS) appendLine("- $group：${words.joinToString("、")}")
             appendLine("判断方法：")
             appendLine("1. 先根据歌名认出是哪首歌，按原曲判断语言、风格、年代。")
             appendLine("2. 如果歌手不是原唱（比如翻唱者，或者像\"吉他的天空\"这样的器乐频道名），多半是翻唱或器乐改编：器乐改编的语言选\"纯音乐\"，风格可选\"轻音乐\"。")
             appendLine("3. 确实无法判断的类别就不打；完全不认识就只返回 [\"未知\"]。")
             append("只输出 json，格式：{\"tags\":[\"华语\",\"流行\",\"伤感\",\"慢歌\",\"90年代\"]}")
+        }
+
+        /** 有声内容（讲解、朗读、访谈等）的标签 */
+        private val SPOKEN_TAG_PROMPT = buildString {
+            appendLine("这不是歌曲，是从短视频里提取的音频（讲解、朗读、访谈、课程等）。根据标题和作者，为它打标签。")
+            appendLine("标签只能从下面的词表里选，每一类最多选 1 个：")
+            for ((group, words) in TAG_VOCABULARY) if (group in SPOKEN_GROUPS || group == "语言") appendLine("- $group：${words.joinToString("、")}")
+            appendLine("确实无法判断的类别就不打；完全看不出就只返回 [\"未知\"]。")
+            append("只输出 json，格式：{\"tags\":[\"华语\",\"讲解\",\"文学\"]}")
         }
 
         private val PLAYLIST_PROMPT = """
@@ -250,6 +269,16 @@ class AiService(
             6. 不要编造你不确定的具体细节（精确日期、销量、奖项名称等），宁可写得概括一些。
 
             每段不超过 150 字。
+        """.trimIndent()
+
+        /** 有声内容的介绍提示词：三段分别是内容 / 作者 / 背景（沿用 song / artist / album 三个字段） */
+        val SPOKEN_INTRO_PROMPT = """
+            这不是歌曲，而是从短视频里提取的音频，多半是讲解、朗读、访谈或课程。标题是视频标题，作者是视频作者（博主）。
+            写三段简短的中文介绍：
+            1. song（内容）：根据标题判断讲的是什么——涉及的作品、人物、话题，以及它的核心观点或看点。标题里提到书名、文章、人物时，可以介绍这部作品或这个人物的基本情况。
+            2. artist（作者）：认识这位作者（知名博主、学者、主播）就简单介绍；不认识就写"暂无可靠资料"，不要猜测身份。
+            3. album（背景）：和这个话题相关的背景知识，比如作品的创作背景、历史事件、相关概念，帮助听的人更好理解。
+            不要当成歌曲来介绍，不要编造视频里具体说了什么，不确定的细节宁可写得概括一些。每段不超过 150 字。
         """.trimIndent()
 
         /** 返回格式（固定附加，不让用户改） */

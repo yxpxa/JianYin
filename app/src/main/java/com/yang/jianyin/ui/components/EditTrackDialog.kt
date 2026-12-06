@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -19,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.yang.jianyin.data.Track
@@ -42,6 +44,7 @@ fun EditTrackDialog(
     var title by remember(track.id) { mutableStateOf(track.title) }
     var artist by remember(track.id) { mutableStateOf(track.artist.orEmpty()) }
     var album by remember(track.id) { mutableStateOf(track.album.orEmpty()) }
+    var spoken by remember(track.id) { mutableStateOf(track.spoken) }
 
     // 文件名里的"歌手 - 歌名"，一键填入
     val fileName = remember(track.path) { track.path.substringAfterLast('/').substringBeforeLast('.') }
@@ -49,13 +52,13 @@ fun EditTrackDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑歌曲信息") },
+        title = { Text(if (spoken) "编辑信息" else "编辑歌曲信息") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it.take(100) },
-                    label = { Text("歌名") },
+                    label = { Text(if (spoken) "标题" else "歌名") },
                     singleLine = true,
                     isError = title.isBlank(),
                     modifier = Modifier.fillMaxWidth(),
@@ -63,7 +66,7 @@ fun EditTrackDialog(
                 OutlinedTextField(
                     value = artist,
                     onValueChange = { artist = it.take(100) },
-                    label = { Text("歌手") },
+                    label = { Text(if (spoken) "作者" else "歌手") },
                     placeholder = { Text(Track.UNKNOWN_ARTIST) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -75,6 +78,21 @@ fun EditTrackDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                // 类型：歌曲 / 有声内容（讲解、朗读等；AI 介绍按内容写、不插播 AI 播客、不在线搜歌词）
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("类型", style = MaterialTheme.typography.bodyMedium)
+                    FilterChip(selected = !spoken, onClick = { spoken = false }, label = { Text("歌曲") })
+                    FilterChip(selected = spoken, onClick = { spoken = true }, label = { Text("有声内容") })
+                }
+                if (spoken) {
+                    Text(
+                        "讲解、朗读、访谈等：AI 介绍按内容来写，不插播 AI 播客，不在线搜歌词",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
                 // 文件名能解析出"歌手 - 歌名"时，提供一键填入
                 val parsedArtist = parsed.first
@@ -116,7 +134,7 @@ fun EditTrackDialog(
             TextButton(
                 enabled = title.isNotBlank(),
                 onClick = {
-                    vm.editTrackInfo(track.id, title, artist, album) {
+                    vm.editTrackInfo(track.id, title, artist, album, spoken) {
                         onSaved()
                     }
                     onDismiss()

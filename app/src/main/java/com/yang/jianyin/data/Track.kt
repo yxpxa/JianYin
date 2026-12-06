@@ -21,6 +21,8 @@ data class Track(
     val size: Long,
     /** 文件修改时间（秒） */
     val dateModified: Long,
+    /** 有声内容（讲解、朗读、访谈等，不是歌曲）：AI 按内容介绍、不插播 AI 播客、不在线搜歌词 */
+    val spoken: Boolean = false,
 ) {
     val contentUri: Uri
         get() = if (isRemote) Uri.parse(path) else contentUriOf(id)

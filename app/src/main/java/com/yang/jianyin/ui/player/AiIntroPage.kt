@@ -125,9 +125,16 @@ fun AiIntroPage(
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.height(8.dp))
                     }
-                    Section("歌曲", current.song)
-                    Section("歌手 · ${track.displayArtist}", current.artist)
-                    Section("专辑" + (track.album?.let { " · $it" } ?: ""), current.album)
+                    if (track.spoken) {
+                        // 有声内容：内容 / 作者 / 背景
+                        Section("内容", current.song)
+                        Section("作者 · ${track.displayArtist}", current.artist)
+                        Section("背景", current.album)
+                    } else {
+                        Section("歌曲", current.song)
+                        Section("歌手 · ${track.displayArtist}", current.artist)
+                        Section("专辑" + (track.album?.let { " · $it" } ?: ""), current.album)
+                    }
                     // 和正文隔一行，跟着一起滚动
                     Text(
                         "AI 生成，仅供参考" + (current.usage?.let { " · 消耗 ${it.label()}" } ?: ""),

@@ -67,6 +67,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import com.yang.jianyin.ftp.FtpConnector
 import com.yang.jianyin.ftp.FtpFolder
 import com.yang.jianyin.ftp.FtpServer
@@ -366,6 +367,12 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val sortedTracks: StateFlow<List<Track>> = combine(tracks, _sortOrder) { list, order ->
         if (order == SortOrder.TITLE) list else list.sortedWith(order.comparator())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 歌手标签页：按歌手分组，拼音首字母排列 */
+    val artists: StateFlow<List<com.yang.jianyin.library.ArtistGroup>> = tracks
+        .map { com.yang.jianyin.library.Artists.group(it) }
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _showBackgroundHint = MutableStateFlow(isHuaweiFamily() && !settings.backgroundHintDismissed)
     /** 首页是否显示"华为后台设置"提示 */
@@ -1058,6 +1065,129 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    // ---- 从视频提取音频 ----
+
+    /** 曲库里已有、能直接写入的文件夹，按歌曲数从多到少 */
+    fun extractFolderChoices(): List<Pair<com.yang.jianyin.library.SaveTarget.MediaFolder, Int>> =
+        library.allTracks.value.asSequence()
+            .filter { !it.isRemote }
+            .groupingBy { Folders.parentOf(it) }
+            .eachCount()
+            .mapNotNull { (folder, n) -> com.yang.jianyin.library.SaveTarget.relativeOf(folder)?.let { com.yang.jianyin.library.SaveTarget.MediaFolder(it) to n } }
+            .sortedByDescending { it.second }
+
+    /** 当前的保存位置：设置过就用设置的（文件夹授权失效时退回自动），否则自动选曲库里歌最多的文件夹，都没有就用 Music */
+    fun extractTarget(): com.yang.jianyin.library.SaveTarget {
+        val saved = com.yang.jianyin.library.SaveTarget.decode(settings.extractTarget)
+        if (saved is com.yang.jianyin.library.SaveTarget.MediaFolder) return saved
+        if (saved is com.yang.jianyin.library.SaveTarget.Tree) {
+            val granted = c.appContext.contentResolver.persistedUriPermissions.any { it.uri == saved.uri && it.isWritePermission }
+            if (granted) return saved
+        }
+        return extractFolderChoices().firstOrNull()?.first ?: com.yang.jianyin.library.SaveTarget.MediaFolder("Music/")
+    }
+
+    /** 是否是自动选的保存位置 */
+    val extractTargetIsAuto: Boolean get() = settings.extractTarget == null
+
+    /** 设置保存位置；null = 自动 */
+    fun setExtractTarget(target: com.yang.jianyin.library.SaveTarget?) {
+        settings.extractTarget = target?.encode()
+    }
+
+    val extractLastArtist: String get() = settings.extractArtist
+    val extractLastPlaylistId: Long get() = settings.extractPlaylistId
+    val extractCover: Boolean get() = settings.extractCover
+
+    suspend fun videoInfo(uri: Uri): com.yang.jianyin.library.VideoAudioExtractor.VideoInfo =
+        com.yang.jianyin.library.VideoAudioExtractor.info(c.appContext, uri)
+
+    /** 一个要提取的视频 */
+    class ExtractItem(val uri: Uri, val title: String, val artist: String, val durationMs: Long, val coverMs: Long = -1L)
+
+    /** 提取结果 */
+    class ExtractSummary(val saved: Int, val failed: List<String>, val playlistName: String?, val folder: String)
+
+    /**
+     * 提取音频：逐个保存为 .m4a → 标记为有声内容并记下标题、作者 → 让系统媒体库读取 → 同步曲库 →
+     * 截取视频画面当封面 → 加入歌单。[onProgress]：第几个、这一个的进度 0～1。
+     */
+    suspend fun extractAudio(
+        items: List<ExtractItem>,
+        target: com.yang.jianyin.library.SaveTarget,
+        playlistId: Long,
+        newPlaylistName: String?,
+        cover: Boolean,
+        onProgress: (Int, Float) -> Unit,
+    ): ExtractSummary {
+        val ctx = c.appContext
+        val savedPaths = ArrayList<String>()
+        val covers = HashMap<String, android.graphics.Bitmap>()
+        val failed = ArrayList<String>()
+        var saved = 0
+        for ((i, item) in items.withIndex()) {
+            onProgress(i, 0f)
+            try {
+                val r = com.yang.jianyin.library.VideoAudioExtractor.extract(
+                    ctx, item.uri, target, item.title, item.artist.ifBlank { null },
+                ) { p -> viewModelScope.launch { onProgress(i, p) } }
+                saved++
+                val path = r.path ?: continue
+                savedPaths += path
+                library.presetOverride(
+                    path,
+                    com.yang.jianyin.data.TrackOverride(
+                        title = item.title.trim().ifEmpty { null },
+                        artist = item.artist.trim().ifEmpty { null },
+                        spoken = true,
+                    ),
+                )
+                if (cover) {
+                    com.yang.jianyin.library.VideoAudioExtractor.coverFrame(ctx, item.uri, item.durationMs, item.coverMs)?.let { covers[path] = it }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed += "${item.title}：${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        settings.extractArtist = items.firstOrNull()?.artist?.trim().orEmpty()
+        settings.extractCover = cover
+
+        var playlistName: String? = null
+        if (savedPaths.isNotEmpty()) {
+            MediaScan.scanFiles(ctx, savedPaths)
+            scanAndRemember()
+            if (library.scanState.value is ScanState.Done) library.consumeScanState()
+            val byPath = library.allTracks.value.associateBy { it.path }
+            val tracks = savedPaths.mapNotNull { byPath[it] }
+            // 封面
+            for (t in tracks) {
+                val bmp = covers[t.path] ?: continue
+                withContext(Dispatchers.IO) { runCatching { c.onlineArtwork.saveCustomBitmap(t, bmp) } }
+                ArtworkLoader.invalidateTrack(t.id)
+            }
+            // 歌单
+            val ids = tracks.map { it.id }
+            if (ids.isNotEmpty()) {
+                when {
+                    !newPlaylistName.isNullOrBlank() -> {
+                        val id = library.createPlaylist(newPlaylistName.trim(), ids)
+                        settings.extractPlaylistId = id
+                        playlistName = newPlaylistName.trim()
+                    }
+                    playlistId >= 0 -> {
+                        library.addToPlaylist(playlistId, ids)
+                        settings.extractPlaylistId = playlistId
+                        playlistName = playlists.value.firstOrNull { it.id == playlistId }?.name
+                    }
+                    else -> settings.extractPlaylistId = -1L
+                }
+            }
+        }
+        return ExtractSummary(saved, failed, playlistName, target.label)
+    }
+
     // ---- AI 识别歌词（阿里云百炼 千问语音识别） ----
 
     val asrConfig: StateFlow<com.yang.jianyin.ai.AsrConfig> = c.asrSettings.config
@@ -1202,13 +1332,13 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
      * 修改歌曲信息（只保存在简音里，不改动音乐文件）。
      * 改完后：歌词、封面按新信息重新查找；AI 介绍重新生成；播放页和通知栏立即更新。
      */
-    fun editTrackInfo(trackId: Long, title: String, artist: String?, album: String?, onDone: () -> Unit = {}) {
+    fun editTrackInfo(trackId: Long, title: String, artist: String?, album: String?, spoken: Boolean = false, onDone: () -> Unit = {}) {
         if (title.isBlank()) {
             toast("歌名不能为空")
             return
         }
         viewModelScope.launch {
-            val updated = library.editTrack(trackId, title, artist, album)
+            val updated = library.editTrack(trackId, title, artist, album, spoken)
             afterTrackInfoChanged(trackId, updated)
             toast("已保存歌曲信息")
             onDone()

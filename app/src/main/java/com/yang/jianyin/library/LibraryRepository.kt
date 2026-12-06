@@ -182,18 +182,26 @@ class LibraryRepository(
      * 修改歌曲信息（只保存在简音里，不改动音乐文件）。
      * 和原始信息一样的字段不保存；全部一样 = 恢复原始信息。返回修改后的歌曲。
      */
-    suspend fun editTrack(trackId: Long, title: String, artist: String?, album: String?): Track? =
+    suspend fun editTrack(trackId: Long, title: String, artist: String?, album: String?, spoken: Boolean = false): Track? =
         withContext(dbDispatcher) {
             val original = rawTracks.firstOrNull { it.id == trackId } ?: return@withContext null
             val override = TrackOverride(
                 title = title.trim().takeIf { it.isNotEmpty() && it != original.title },
                 artist = artist?.trim().orEmpty().takeIf { it.isNotEmpty() && it != original.artist },
                 album = album?.trim().orEmpty().takeIf { it.isNotEmpty() && it != original.album },
+                spoken = if (spoken) true else null,
             )
             overrideDao.set(original.path, override)
             setAllTracks(rawTracks)
             _allTracks.value.firstOrNull { it.id == trackId }
         }
+
+    /**
+     * 新文件（如从视频提取的音频）还没被扫描进曲库时，先按路径记下信息，扫描后自动套用。
+     */
+    suspend fun presetOverride(path: String, override: TrackOverride): Unit = withContext(dbDispatcher) {
+        overrideDao.set(path, override)
+    }
 
     /** 恢复为文件里的原始信息。返回恢复后的歌曲 */
     suspend fun restoreTrack(trackId: Long): Track? = withContext(dbDispatcher) {

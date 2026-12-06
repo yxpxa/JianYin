@@ -42,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -78,6 +79,7 @@ import com.yang.jianyin.BuildConfig
 import com.yang.jianyin.R
 import com.yang.jianyin.data.PlaylistSummary
 import com.yang.jianyin.data.SortOrder
+import com.yang.jianyin.data.Track
 import com.yang.jianyin.library.ScanState
 import com.yang.jianyin.ui.MainViewModel
 import com.yang.jianyin.ui.components.AlbumArt
@@ -101,9 +103,9 @@ import com.yang.jianyin.ui.components.ListHeaderRow
 import com.yang.jianyin.ui.components.IconTile
 import com.yang.jianyin.ui.components.AppMenuItem
 
-private val TABS = listOf("歌曲", "我喜欢", "歌单", "文件夹", "最近")
+private val TABS = listOf("歌曲", "歌手", "歌单", "文件夹", "最近")
 
-/** 首页：歌曲 / 我喜欢 / 歌单 / 最近播放 四个标签 */
+/** 首页：歌曲 / 歌手 / 歌单（第一个是"我喜欢"）/ 文件夹 / 最近 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -191,7 +193,8 @@ fun HomeScreen(
                             Icon(painterResource(R.drawable.ic_search), contentDescription = "搜索")
                         }
                         if (tab == 0) {
-                            SortMenu(current = sortOrder, onSelect = vm::setSortOrder)
+                            val extractAudio = rememberExtractAudio(vm)
+                            SortMenu(current = sortOrder, onSelect = vm::setSortOrder, onExtractAudio = extractAudio)
                         }
                         IconButton(onClick = onOpenSettings) {
                             Icon(painterResource(R.drawable.ic_settings), contentDescription = "设置")
@@ -234,8 +237,8 @@ fun HomeScreen(
             ) { page ->
                 when (page) {
                     0 -> SongsTab(vm, padding, scanning, onOpenSettings)
-                    1 -> FavoritesTab(vm, padding)
-                    2 -> PlaylistsTab(vm, padding, onOpenPlaylist, onOpenAiPlaylist)
+                    1 -> ArtistsTab(vm, padding, active = pagerState.currentPage == 1)
+                    2 -> PlaylistsTab(vm, padding, onOpenPlaylist, onOpenAiPlaylist, active = pagerState.currentPage == 2)
                     3 -> FoldersTab(vm, padding, active = pagerState.currentPage == 3, onOpenFtp = onOpenFtp)
                     else -> RecentTab(vm, padding)
                 }
@@ -243,6 +246,9 @@ fun HomeScreen(
         }
     }
 }
+
+/** 歌单列表里第一个歌单的位置（前面是"新建歌单"行和"我喜欢"） */
+private const val FIRST_PLAYLIST_INDEX = 2
 
 /** 列表/宫格设置按标签页分别记 */
 private const val GRID_SONGS = "songs"
@@ -301,7 +307,7 @@ private fun SongsTab(
 }
 
 @Composable
-private fun SortMenu(current: SortOrder, onSelect: (SortOrder) -> Unit) {
+private fun SortMenu(current: SortOrder, onSelect: (SortOrder) -> Unit, onExtractAudio: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
@@ -322,6 +328,14 @@ private fun SortMenu(current: SortOrder, onSelect: (SortOrder) -> Unit) {
                     },
                 )
             }
+            HorizontalDivider()
+            AppMenuItem(
+                text = { Text("    从视频提取音频") },
+                onClick = {
+                    open = false
+                    onExtractAudio()
+                },
+            )
         }
     }
 }
@@ -348,30 +362,196 @@ private fun BackgroundHintCard(onOpen: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-// ======================= 我喜欢 =======================
+// ======================= 歌手 =======================
 
 @Composable
-private fun FavoritesTab(vm: MainViewModel, padding: PaddingValues) {
-    val tracks by vm.favoriteTracks.collectAsStateWithLifecycle()
-    val grid by vm.gridMode(GRID_FAVORITES).collectAsStateWithLifecycle()
-    if (tracks.isEmpty()) {
-        EmptyState(
-            padding = padding,
-            title = "还没有喜欢的歌",
-            message = "在歌曲右侧的 ⋮ 菜单，或者播放页的 ♡ 按钮收藏歌曲。",
-        )
-    } else {
+private fun ArtistsTab(vm: MainViewModel, padding: PaddingValues, active: Boolean) {
+    val artists by vm.artists.collectAsStateWithLifecycle()
+    var openName by rememberSaveable { mutableStateOf<String?>(null) }
+    val open = openName?.let { n -> artists.firstOrNull { it.name == n } }
+
+    if (open != null) {
+        BackHandler(enabled = active) { openName = null }
+        val source = QueueSource("歌手 · ${open.name}")
         TrackList(
-            tracks = tracks,
+            tracks = open.tracks,
             vm = vm,
             contentPadding = padding,
-            source = QueueSource.FAVORITES,
-            grid = grid,
+            source = source,
             header = {
-                playAllHeader(tracks.size, grid = grid, onGridChange = { vm.setGridMode(GRID_FAVORITES, it) }) {
-                    vm.playAll(tracks, QueueSource.FAVORITES)
+                item(key = "artist_header") {
+                    BackTitleRow(open.name, "${open.tracks.size} 首") { openName = null }
                 }
+                playAllHeader(open.tracks.size) { vm.playAll(open.tracks, source) }
             },
+        )
+        return
+    }
+
+    if (artists.isEmpty()) {
+        EmptyState(padding = padding, title = "还没有歌曲", message = "扫描到手机里的歌曲后，这里按歌手列出。")
+        return
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = padding) {
+        var lastLetter: Char? = null
+        artists.forEach { a ->
+            // 拼音首字母分段（未知歌手放最后，不单独分段）
+            if (a.name != Track.UNKNOWN_ARTIST && a.letter != lastLetter) {
+                lastLetter = a.letter
+                val letter = a.letter
+                item(key = "letter_$letter") {
+                    Text(
+                        letter.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp),
+                    )
+                }
+            }
+            item(key = "artist_" + a.name) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openName = a.name }
+                        .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AlbumArt(trackId = a.coverTrackId, size = 48.dp, cornerRadius = 24.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(a.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${a.tracks.size} 首",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { vm.playAll(a.tracks, QueueSource("歌手 · ${a.name}")) }) {
+                        Icon(
+                            painterResource(R.drawable.ic_play),
+                            contentDescription = "播放${a.name}的歌",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 二级页面顶部：← 标题 / 副标题 */
+@Composable
+private fun BackTitleRow(title: String, subtitle: String?, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 16.dp, top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "返回")
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+// ======================= 我喜欢（歌单页第一个，不能删除） =======================
+
+@Composable
+private fun FavoritesContent(vm: MainViewModel, padding: PaddingValues, onBack: () -> Unit) {
+    val tracks by vm.favoriteTracks.collectAsStateWithLifecycle()
+    val grid by vm.gridMode(GRID_FAVORITES).collectAsStateWithLifecycle()
+    TrackList(
+        tracks = tracks,
+        vm = vm,
+        contentPadding = padding,
+        source = QueueSource.FAVORITES,
+        grid = grid,
+        header = {
+            item(key = "favorites_header") { BackTitleRow("我喜欢", null, onBack) }
+            playAllHeader(tracks.size, grid = grid, onGridChange = { vm.setGridMode(GRID_FAVORITES, it) }) {
+                vm.playAll(tracks, QueueSource.FAVORITES)
+            }
+            if (tracks.isEmpty()) {
+                item(key = "favorites_empty") {
+                    Text(
+                        "还没有喜欢的歌。在歌曲右侧的 ⋮ 菜单，或者播放页的 ♡ 按钮收藏歌曲。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
+                    )
+                }
+            }
+        },
+    )
+}
+
+/** 歌单列表里固定在第一个的"我喜欢" */
+@Composable
+private fun FavoritesRow(count: Int, onClick: () -> Unit, onPlay: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(R.drawable.ic_favorite)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("我喜欢", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            Text("$count 首", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        IconButton(onClick = onPlay, enabled = count > 0) {
+            Icon(painterResource(R.drawable.ic_play), contentDescription = "播放我喜欢", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** 宫格模式的"我喜欢" */
+@Composable
+private fun FavoritesGridCell(count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_favorite),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(40.dp),
+            )
+        }
+        Text("我喜欢", style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp))
+        Text(
+            "$count 首",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 2.dp),
         )
     }
 }
@@ -384,7 +564,16 @@ private fun PlaylistsTab(
     padding: PaddingValues,
     onOpenPlaylist: (Long) -> Unit,
     onOpenAiPlaylist: () -> Unit,
+    active: Boolean,
 ) {
+    // "我喜欢"在歌单页里打开（返回键回到歌单列表）
+    var openFavorites by rememberSaveable { mutableStateOf(false) }
+    if (openFavorites) {
+        BackHandler(enabled = active) { openFavorites = false }
+        FavoritesContent(vm, padding, onBack = { openFavorites = false })
+        return
+    }
+    val favorites by vm.favoriteTracks.collectAsStateWithLifecycle()
     val playlists by vm.playlists.collectAsStateWithLifecycle()
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     val grid by vm.gridMode(GRID_PLAYLISTS).collectAsStateWithLifecycle()
@@ -400,10 +589,10 @@ private fun PlaylistsTab(
     val haptic = LocalHapticFeedback.current
     var moved by remember { mutableStateOf(false) }
     val dragState = remember(listState) {
-        // 第 0 项是"新建歌单"那一行，歌单从第 1 项开始；只有歌单（key 是 id）能拖动
+        // 第 0 项是"新建歌单"那一行，第 1 项是固定的"我喜欢"，歌单从第 2 项开始；只有歌单（key 是 id）能拖动
         DragDropState(listState, canMove = { it.key is Long }) { from, to ->
-            val a = from - 1
-            val b = to - 1
+            val a = from - FIRST_PLAYLIST_INDEX
+            val b = to - FIRST_PLAYLIST_INDEX
             if (a in ordered.indices && b in ordered.indices) {
                 ordered.add(b, ordered.removeAt(a))
                 moved = true
@@ -458,7 +647,9 @@ private fun PlaylistsTab(
             }
         }
         if (grid) {
-            items(ordered.chunked(GRID_COLUMNS), key = { "row_" + it.first().id }) { row ->
+            // 第一格是"我喜欢"（null）
+            val cells: List<PlaylistSummary?> = listOf<PlaylistSummary?>(null) + ordered
+            items(cells.chunked(GRID_COLUMNS), key = { "row_" + (it.first()?.id ?: "favorites") }) { row ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -466,6 +657,10 @@ private fun PlaylistsTab(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     row.forEach { p ->
+                        if (p == null) {
+                            FavoritesGridCell(favorites.size, Modifier.weight(1f)) { openFavorites = true }
+                            return@forEach
+                        }
                         PlaylistGridCell(
                             playlist = p,
                             modifier = Modifier.weight(1f),
@@ -485,8 +680,17 @@ private fun PlaylistsTab(
                     repeat(GRID_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-        } else itemsIndexed(ordered, key = { _, p -> p.id }) { index, p ->
-            val dragging = index + 1 == dragState.draggingItemIndex
+        } else {
+            item(key = "favorites") {
+                FavoritesRow(
+                    count = favorites.size,
+                    onClick = { openFavorites = true },
+                    onPlay = { vm.playAll(favorites, QueueSource.FAVORITES) },
+                )
+            }
+        }
+        if (!grid) itemsIndexed(ordered, key = { _, p -> p.id }) { index, p ->
+            val dragging = index + FIRST_PLAYLIST_INDEX == dragState.draggingItemIndex
             PlaylistRow(
                 modifier = if (dragging) {
                     Modifier
@@ -509,7 +713,7 @@ private fun PlaylistsTab(
         if (playlists.isEmpty()) {
             item(key = "empty_hint") {
                 Text(
-                    "还没有歌单。新建一个，然后在歌曲的 ⋮ 菜单里选择\"添加到歌单\"。",
+                    "新建歌单，然后在歌曲的 ⋮ 菜单里选择\"添加到歌单\"。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

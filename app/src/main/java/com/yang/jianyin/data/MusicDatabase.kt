@@ -211,6 +211,11 @@ class MusicDatabase(context: Context) :
                 )
             }
 
+            // v11 —— 1.5.4：歌曲类型（NULL = 歌曲，spoken = 有声内容：讲解、朗读等，从视频提取的音频默认是）
+            11 -> {
+                db.execSQL("ALTER TABLE track_overrides ADD COLUMN kind TEXT")
+            }
+
             // v5 —— 0.6.1：用户手动修改的歌曲信息（按文件路径记录；不改动音乐文件本身）
             5 -> {
                 db.execSQL(
@@ -230,6 +235,6 @@ class MusicDatabase(context: Context) :
 
     companion object {
         private const val NAME = "jianyin.db"
-        const val VERSION = 10
+        const val VERSION = 11
     }
 }

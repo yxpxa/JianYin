@@ -5,14 +5,17 @@ data class TrackOverride(
     val title: String? = null,
     val artist: String? = null,
     val album: String? = null,
+    /** true = 有声内容；null = 歌曲（默认） */
+    val spoken: Boolean? = null,
 ) {
-    val isEmpty: Boolean get() = title == null && artist == null && album == null
+    val isEmpty: Boolean get() = title == null && artist == null && album == null && spoken == null
 
     /** 把修改套用到扫描得到的歌曲上 */
     fun applyTo(track: Track): Track = track.copy(
         title = title ?: track.title,
         artist = artist ?: track.artist,
         album = album ?: track.album,
+        spoken = spoken ?: track.spoken,
     )
 }
 
@@ -21,12 +24,13 @@ class TrackOverrideDao(private val database: MusicDatabase) {
 
     fun all(): Map<String, TrackOverride> {
         val result = HashMap<String, TrackOverride>()
-        database.readableDatabase.rawQuery("SELECT path, title, artist, album FROM track_overrides", null).use { c ->
+        database.readableDatabase.rawQuery("SELECT path, title, artist, album, kind FROM track_overrides", null).use { c ->
             while (c.moveToNext()) {
                 result[c.getString(0)] = TrackOverride(
                     title = if (c.isNull(1)) null else c.getString(1),
                     artist = if (c.isNull(2)) null else c.getString(2),
                     album = if (c.isNull(3)) null else c.getString(3),
+                    spoken = if (!c.isNull(4) && c.getString(4) == KIND_SPOKEN) true else null,
                 )
             }
         }
@@ -39,9 +43,17 @@ class TrackOverrideDao(private val database: MusicDatabase) {
             return
         }
         database.writableDatabase.execSQL(
-            "INSERT OR REPLACE INTO track_overrides (path, title, artist, album, updated_at) VALUES (?, ?, ?, ?, ?)",
-            arrayOf<Any?>(path, override.title, override.artist, override.album, System.currentTimeMillis()),
+            "INSERT OR REPLACE INTO track_overrides (path, title, artist, album, kind, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(
+                path, override.title, override.artist, override.album,
+                if (override.spoken == true) KIND_SPOKEN else null,
+                System.currentTimeMillis(),
+            ),
         )
+    }
+
+    private companion object {
+        const val KIND_SPOKEN = "spoken"
     }
 
     fun remove(path: String) {

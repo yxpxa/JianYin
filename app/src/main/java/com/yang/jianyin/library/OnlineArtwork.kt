@@ -169,7 +169,8 @@ class OnlineArtwork(private val context: Context) {
         saveCustomBitmap(track, bitmap)
     }
 
-    private fun saveCustomBitmap(track: Track, bitmap: Bitmap) {
+    /** 用一张图片作为这首歌的封面（如从视频截取的画面） */
+    fun saveCustomBitmap(track: Track, bitmap: Bitmap) {
         // 裁成正方形（取中间），封面统一按正方形显示
         val side = minOf(bitmap.width, bitmap.height)
         val square = Bitmap.createBitmap(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side)
