@@ -444,10 +444,32 @@ class LyricsRepository(
     private fun indexFor(tree: String): Map<String, Uri> {
         val cached = folderIndex
         if (cached != null && indexedTree == tree) return cached
-        val built = buildIndex(Uri.parse(tree))
+        // "/" 开头 = 简音自己的文件夹浏览选的路径（需要所有文件访问权限）；否则是系统选择器授权的树 URI
+        val built = if (tree.startsWith("/")) buildFileIndex(File(tree)) else buildIndex(Uri.parse(tree))
         folderIndex = built
         indexedTree = tree
         return built
+    }
+
+    /** 遍历文件夹路径（含子文件夹），收集所有 .lrc */
+    private fun buildFileIndex(root: File): Map<String, Uri> {
+        val result = HashMap<String, Uri>()
+        val queue = ArrayDeque<File>()
+        queue += root
+        var visitedDirs = 0
+        while (queue.isNotEmpty() && visitedDirs < MAX_DIRS) {
+            val dir = queue.removeFirst()
+            visitedDirs++
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+            for (f in children) {
+                if (f.isDirectory) {
+                    if (!f.name.startsWith('.')) queue += f
+                } else if (f.name.endsWith(".lrc", ignoreCase = true)) {
+                    result.putIfAbsent(f.name.substringBeforeLast('.').lowercase(), Uri.fromFile(f))
+                }
+            }
+        }
+        return result
     }
 
     /** 遍历授权文件夹（含子文件夹），收集所有 .lrc */

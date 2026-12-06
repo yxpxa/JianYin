@@ -24,7 +24,8 @@ class MediaStoreScanner(val context: Context) {
             MediaStore.Audio.Media.SIZE,
             MediaStore.Audio.Media.DATE_MODIFIED,
         )
-        val selection = "${MediaStore.Audio.Media.DURATION} > 0"
+        // 不按时长过滤：个别老 mp3 系统读不出时长（记为 0），这种自己读一次（见下面）
+        val selection: String? = null
 
         val result = ArrayList<Track>()
         context.contentResolver.query(
@@ -50,15 +51,20 @@ class MediaStoreScanner(val context: Context) {
                 if (path.isBlank()) continue
                 val fileName = path.substringAfterLast('/').substringBeforeLast('.')
                 val (fileArtist, fileTitle) = TagFixer.parseFileName(fileName)
+                val size = c.getLong(sizeCol)
+
+                // 系统记的时长是 0：多半是别的 App（如 EC 文件管理器）复制/移动文件时系统只登记了文件、没读里面的信息
+                // （连到电脑上看属性也全是 0，文件本身是好的）。这种自己读一次标签和时长
+                val own = if (c.getLong(durationCol) <= 0) metaOf(path, size) else null
 
                 // 标签修复：GBK 乱码还原；彻底损坏的标签丢弃；没有标签时从文件名"歌手 - 歌名"解析
-                val tagTitle = TagFixer.fixGbk(c.getString(titleCol).cleanTag())
+                val tagTitle = TagFixer.fixGbk((own?.title ?: c.getString(titleCol)).cleanTag())
                     ?.takeUnless { TagFixer.isBroken(it) || it == fileName }
-                val tagArtist = TagFixer.fixGbk(c.getString(artistCol).cleanTag())
+                val tagArtist = TagFixer.fixGbk((own?.artist ?: c.getString(artistCol)).cleanTag())
                     ?.takeUnless { TagFixer.isBroken(it) }
                 // 没有专辑标签时系统会用文件夹名（如 Music、Download）充当专辑名，这种不显示
                 val folderName = path.substringBeforeLast('/').substringAfterLast('/')
-                val tagAlbum = TagFixer.fixGbk(c.getString(albumCol).cleanTag())
+                val tagAlbum = TagFixer.fixGbk((own?.album ?: c.getString(albumCol)).cleanTag())
                     ?.takeUnless { TagFixer.isBroken(it) || it.equals(folderName, ignoreCase = true) }
 
                 result += Track(
@@ -67,7 +73,7 @@ class MediaStoreScanner(val context: Context) {
                     artist = tagArtist ?: fileArtist,
                     album = tagAlbum,
                     albumId = c.getLong(albumIdCol),
-                    durationMs = c.getLong(durationCol),
+                    durationMs = c.getLong(durationCol).takeIf { it > 0 } ?: own?.durationMs ?: 0L,
                     path = path,
                     mimeType = c.getString(mimeCol),
                     size = c.getLong(sizeCol),
@@ -76,6 +82,51 @@ class MediaStoreScanner(val context: Context) {
             }
         }
         return result
+    }
+
+    /** 自己读到的标签和时长 */
+    private class Meta(val durationMs: Long, val title: String?, val artist: String?, val album: String?)
+
+    /** 系统没读信息的文件，自己读过的结果（路径|大小 → 信息），避免每次扫描都读 */
+    private val metaCache = HashMap<String, Meta>()
+
+    /** 系统没读信息的文件自己读：小于 300 KB 的不读（不会是歌） */
+    private fun metaOf(path: String, size: Long): Meta? {
+        if (size in 0 until 300 * 1024) return null
+        val key = "$path|$size"
+        metaCache[key]?.let { return it }
+        val meta = runCatching {
+            val r = android.media.MediaMetadataRetriever()
+            try {
+                r.setDataSource(path)
+                Meta(
+                    durationMs = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
+                    title = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE),
+                    artist = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                    album = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                )
+            } finally {
+                runCatching { r.release() }
+            }
+        }.getOrNull() ?: Meta(0L, null, null, null)
+        metaCache[key] = meta
+        return meta
+    }
+
+    /** 系统没读信息（时长为 0）的音频路径：重新扫描时交给系统再读一次 */
+    @Suppress("DEPRECATION")
+    fun blankPaths(): List<String> {
+        val out = ArrayList<String>()
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Media.DATA),
+                "(${MediaStore.Audio.Media.DURATION} IS NULL OR ${MediaStore.Audio.Media.DURATION} <= 0) AND ${MediaStore.Audio.Media.SIZE} >= ?",
+                arrayOf((300 * 1024).toString()),
+                null,
+            )?.use { c -> while (c.moveToNext()) c.getString(0)?.let(out::add) }
+        }
+        return out
     }
 
     /** 系统媒体库里已收录的全部音频文件路径（不论长短、是否被过滤），用来找出还没收录的文件 */

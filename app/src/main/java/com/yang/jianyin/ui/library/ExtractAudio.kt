@@ -1,9 +1,7 @@
 package com.yang.jianyin.ui.library
 
-import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,12 +9,16 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -422,36 +424,15 @@ private fun SettingLine(title: String, value: String, onClick: () -> Unit) {
 }
 
 /**
- * 提取音频的保存位置：自动 / 曲库里已有的文件夹 / 系统文件夹选择器里选的任意文件夹（可以新建）。
- * 设置页和提取对话框共用。
+ * 提取音频的保存位置：自动 / 曲库里已有的文件夹 / 在简音自己的文件夹浏览里选（Music、Podcasts、Audiobooks 下，可以新建）。
+ * 设置页和提取对话框共用。不用系统文件夹选择器。
  */
 @Composable
 fun SaveLocationDialog(vm: MainViewModel, onDismiss: () -> Unit) {
-    val context = LocalContext.current
     val choices = remember { vm.extractFolderChoices() }
     var auto by remember { mutableStateOf(vm.extractTargetIsAuto) }
     var selected by remember { mutableStateOf(vm.extractTarget()) }
-    val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            }
-            val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
-            val label = if (docId.startsWith("primary:")) docId.removePrefix("primary:").ifEmpty { "手机存储" } else docId.substringAfter(':').ifEmpty { "选择的文件夹" }
-            // 选的就是 Music 这类能直接写入的文件夹时，按媒体库文件夹保存（不依赖授权）
-            val rel = if (docId.startsWith("primary:")) {
-                SaveTarget.relativeOf(android.os.Environment.getExternalStorageDirectory().absolutePath + "/" + docId.removePrefix("primary:"))
-            } else {
-                null
-            }
-            val t: SaveTarget = if (rel != null) SaveTarget.MediaFolder(rel) else SaveTarget.Tree(uri, label)
-            vm.setExtractTarget(t)
-            selected = t
-            auto = false
-        }
-    }
+    var browsing by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("提取音频保存位置") },
@@ -470,21 +451,22 @@ fun SaveLocationDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                         vm.setExtractTarget(folder)
                     }
                 }
-                val tree = selected as? SaveTarget.Tree
-                if (!auto && tree != null) {
-                    Choice(true, tree.label, "在系统文件夹选择器里选的") {}
-                }
-                if (choices.none { it.first.relativePath == "Music/" }) {
-                    val music = SaveTarget.MediaFolder("Music/")
+                val music = SaveTarget.MediaFolder("Music/")
+                if (choices.none { it.first == music }) {
                     Choice(!auto && selected == music, "Music", "手机自带的音乐文件夹") {
                         auto = false
                         selected = music
                         vm.setExtractTarget(music)
                     }
                 }
-                TextButton(onClick = { treePicker.launch(null) }) { Text("选择其他文件夹（可以新建）…") }
+                // 浏览里选的（不在上面列表里）、以前在系统选择器里选的
+                val current = selected
+                if (!auto && current != music && choices.none { it.first == current }) {
+                    Choice(true, current.label, if (current is SaveTarget.Tree) "以前在系统选择器里选的" else "自己选的文件夹") {}
+                }
+                TextButton(onClick = { browsing = true }) { Text("浏览其他文件夹（可以新建）…") }
                 Text(
-                    "Music 等音频文件夹可以直接保存；其他文件夹第一次要在系统选择器里点\"使用此文件夹\"授权，之后不用再选",
+                    "可以保存到 Music、Podcasts、Audiobooks 和它们下面的文件夹",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -492,6 +474,167 @@ fun SaveLocationDialog(vm: MainViewModel, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
     )
+    if (browsing) {
+        AudioFolderDialog(
+            start = (selected as? SaveTarget.MediaFolder)?.relativePath,
+            onPick = { rel ->
+                browsing = false
+                val t = SaveTarget.MediaFolder(rel)
+                vm.setExtractTarget(t)
+                selected = t
+                auto = false
+            },
+            onDismiss = { browsing = false },
+        )
+    }
+}
+
+/** 能直接保存音频的根文件夹（Recordings 里的会被当成录音过滤掉，不列出） */
+private val SAVE_ROOTS = listOf("Music", "Podcasts", "Audiobooks")
+
+/**
+ * 简音自己的文件夹浏览（保存位置用）：只在 Music / Podcasts / Audiobooks 下浏览，可以新建文件夹。
+ * [start]、返回值都是相对路径，如 "Music/抖音/"。
+ */
+@Composable
+private fun AudioFolderDialog(start: String?, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    @Suppress("DEPRECATION")
+    val storage = remember { android.os.Environment.getExternalStorageDirectory() }
+    var rel by remember { mutableStateOf(start?.trim('/')?.takeIf { it.substringBefore('/') in SAVE_ROOTS }) }
+    var subs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var newName by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(rel) {
+        val r = rel
+        subs = if (r == null) {
+            SAVE_ROOTS
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                java.io.File(storage, r).listFiles()
+                    ?.filter { it.isDirectory && !it.name.startsWith('.') }
+                    ?.map { it.name }
+                    ?.sortedBy { it.lowercase() }
+                    .orEmpty()
+            }
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        androidx.activity.compose.BackHandler(enabled = rel != null) {
+            rel = rel?.substringBeforeLast('/', "")?.ifEmpty { null }
+        }
+        androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.systemBarsPadding().imePadding()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
+                ) {
+                    TextButton(onClick = onDismiss) { Text("取消") }
+                    Text("选择保存文件夹", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    TextButton(enabled = rel != null, onClick = { newName = "" }) { Text("新建") }
+                }
+                // 路径：手机存储 › Music › 抖音
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState(Int.MAX_VALUE))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    val segs = rel?.split('/').orEmpty()
+                    Text(
+                        "手机存储",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (segs.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { rel = null },
+                    )
+                    segs.forEachIndexed { i, seg ->
+                        Text(" › ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val last = i == segs.lastIndex
+                        Text(
+                            seg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (last) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                            modifier = if (last) Modifier else Modifier.clickable { rel = segs.take(i + 1).joinToString("/") },
+                        )
+                    }
+                }
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f)) {
+                    if (rel != null) {
+                        item(key = "..") {
+                            FolderPickRow("上一级", up = true) { rel = rel?.substringBeforeLast('/', "")?.ifEmpty { null } }
+                        }
+                    }
+                    items(subs.size, key = { subs[it] }) { i ->
+                        val name = subs[i]
+                        FolderPickRow(name) { rel = if (rel == null) name else "$rel/$name" }
+                    }
+                    if (rel != null && subs.isEmpty()) {
+                        item(key = "none") {
+                            Text(
+                                "没有子文件夹，可以点右上角\"新建\"",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    }
+                }
+                androidx.compose.material3.Button(
+                    enabled = rel != null,
+                    onClick = { rel?.let { onPick("$it/") } },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(if (rel == null) "先选一个文件夹" else "保存到「${rel!!.substringAfterLast('/')}」", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+    val name = newName
+    if (name != null) {
+        val bad = name.isBlank() || name.any { it in "\\/:*?\"<>|" } || name.startsWith('.')
+        AlertDialog(
+            onDismissRequest = { newName = null },
+            title = { Text("新建文件夹") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { newName = it.take(40) },
+                    label = { Text("文件夹名称") },
+                    singleLine = true,
+                    isError = name.isNotEmpty() && bad,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = !bad, onClick = {
+                    val n = name.trim()
+                    val r = rel ?: return@TextButton
+                    // 能建就先建好；建不了也没关系，保存第一个文件时系统会自动建
+                    runCatching { java.io.File(storage, "$r/$n").mkdirs() }
+                    rel = "$r/$n"
+                    newName = null
+                }) { Text("新建") }
+            },
+            dismissButton = { TextButton(onClick = { newName = null }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun FolderPickRow(name: String, up: Boolean = false, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        com.yang.jianyin.ui.components.IconTile(if (up) com.yang.jianyin.R.drawable.ic_arrow_back else com.yang.jianyin.R.drawable.ic_folder)
+        Spacer(Modifier.width(12.dp))
+        Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

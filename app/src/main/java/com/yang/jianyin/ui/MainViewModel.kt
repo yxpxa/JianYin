@@ -453,29 +453,63 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
      * 把里面的音频文件全部交给系统重新读取，再同步曲库，并说明为什么有的没进曲库。
      */
     fun scanPickedFolder(absPath: String) {
+        settings.lastScanFolder = absPath
+        _lastScanFolder.value = absPath
         viewModelScope.launch {
             val name = absPath.trimEnd('/').substringAfterLast('/').ifEmpty { absPath }
             toast("正在扫描「$name」…")
+            val dir = java.io.File(absPath)
             val beforeIds = library.allTracks.value.map { it.id }.toSet()
-            val files = MediaScan.scanFolder(c.appContext, absPath, recursive = true)
+            val files = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MediaScan.audioFilesIn(dir) }
+            MediaScan.scanFiles(c.appContext, files.ifEmpty { listOf(absPath) })
             scanAndRemember()
             c.lyrics.invalidate()
             c.lyricsSearch.refreshAll()
             if (library.scanState.value is ScanState.Done) library.consumeScanState() else return@launch
             val prefix = absPath.trimEnd('/') + "/"
-            val inFolder = library.allTracks.value.filter { it.path.startsWith(prefix) }
-            val added = inFolder.count { it.id !in beforeIds }
-            val noMedia = java.io.File(absPath, ".nomedia").exists()
+            val indexed = library.indexedPaths().count { it.startsWith(prefix) }
+            val inLibrary = library.allTracks.value.filter { it.path.startsWith(prefix) }
+            val added = inLibrary.count { it.id !in beforeIds }
+            val (noMediaHere, noMediaSub) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                MediaScan.noMediaFolder(c.appContext, dir) to MediaScan.noMediaBelow(dir)
+            }
+            val notIndexed = (files.size - indexed).coerceAtLeast(0)
             toast(
-                when {
-                    files == 0 -> "「$name」里没有找到音乐文件（mp3、flac、m4a 等）"
-                    noMedia -> "「$name」里有 .nomedia 文件，系统不收录这个文件夹的音频；删掉 .nomedia 后再扫描"
-                    inFolder.isEmpty() -> "「$name」找到 ${files.coerceAtLeast(0)} 个音频文件，但都没进曲库：可能短于 30 秒，或在录音、铃声等被过滤的文件夹"
-                    added > 0 -> "「$name」新增 $added 首，共 ${inFolder.size} 首"
-                    else -> "「$name」已扫描，共 ${inFolder.size} 首"
+                buildString {
+                    append(
+                        when {
+                            files.isEmpty() -> "「$name」里没有找到音乐文件（mp3、flac、m4a 等）"
+                            added > 0 -> "「$name」新增 $added 首，共 ${inLibrary.size} 首"
+                            else -> "「$name」已扫描，共 ${inLibrary.size} 首"
+                        },
+                    )
+                    if (notIndexed > 0) {
+                        append("；有 $notIndexed 个音乐文件系统没有收录")
+                        when {
+                            noMediaHere != null -> append("：「${noMediaHere.name}」文件夹里有 .nomedia 文件，系统不收录它下面的音频，用文件管理器删掉 .nomedia 后再扫描")
+                            noMediaSub.isNotEmpty() -> append("：子文件夹「${noMediaSub.joinToString("、") { it.name }}」里有 .nomedia 文件，删掉后再扫描")
+                            else -> append("（系统读不了这些文件，可能文件损坏或格式不对）")
+                        }
+                    }
+                    val filtered = indexed - inLibrary.size
+                    if (filtered > 0) append("；$filtered 个被过滤（短于 30 秒，或在录音、铃声等文件夹）")
+                    // 和别的文件夹里完全相同的（复制过来的）会自动去重，只显示一份
+                    val hidden = library.duplicates.value.hiddenIds
+                    val dup = inLibrary.count { it.id in hidden }
+                    if (dup > 0) append("；其中 $dup 首和别的文件夹里的完全相同或同名，按重复歌曲隐藏了（设置 › 音乐库 › 重复歌曲 可以改）")
                 },
             )
         }
+    }
+
+    private val _lastScanFolder = MutableStateFlow(settings.lastScanFolder)
+    /** 上次"扫描指定文件夹"扫的文件夹 */
+    val lastScanFolder: StateFlow<String?> = _lastScanFolder.asStateFlow()
+
+    /** 文件夹浏览：这个文件夹里系统已收录了几个音频（直接在这个文件夹里的） */
+    suspend fun indexedCountIn(dir: String): Int {
+        val prefix = dir.trimEnd('/') + "/"
+        return library.indexedPaths().count { it.startsWith(prefix) && it.indexOf('/', prefix.length) < 0 }
     }
 
     /**
@@ -1373,13 +1407,22 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
      * 修改歌曲信息（只保存在简音里，不改动音乐文件）。
      * 改完后：歌词、封面按新信息重新查找；AI 介绍重新生成；播放页和通知栏立即更新。
      */
-    fun editTrackInfo(trackId: Long, title: String, artist: String?, album: String?, spoken: Boolean = false, onDone: () -> Unit = {}) {
+    /** [copyright]：null = 用文件里的；"" = 不显示文件里的；其他 = 手动填写 */
+    fun editTrackInfo(
+        trackId: Long,
+        title: String,
+        artist: String?,
+        album: String?,
+        spoken: Boolean = false,
+        copyright: String? = null,
+        onDone: () -> Unit = {},
+    ) {
         if (title.isBlank()) {
             toast("歌名不能为空")
             return
         }
         viewModelScope.launch {
-            val updated = library.editTrack(trackId, title, artist, album, spoken)
+            val updated = library.editTrack(trackId, title, artist, album, spoken, copyright)
             afterTrackInfoChanged(trackId, updated)
             toast("已保存歌曲信息")
             onDone()
@@ -1407,6 +1450,11 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     // ---------------- 歌曲详情 ----------------
 
     /** 歌曲详情：标签、码率、采样率、文件大小、路径、歌词来源、标签 */
+    /** 文件里的版权信息（读文件标签，不联网） */
+    suspend fun fileCopyright(track: Track): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        com.yang.jianyin.library.EmbeddedTags.copyright(c.appContext, track)
+    }
+
     suspend fun trackDetails(track: Track): List<Pair<String, String>> {
         // 只查本地（含已下载的），不因为打开详情而联网
         val lyrics = c.lyrics.load(track, allowOnline = false)

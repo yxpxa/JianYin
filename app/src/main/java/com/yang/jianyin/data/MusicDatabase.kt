@@ -216,6 +216,10 @@ class MusicDatabase(context: Context) :
                 db.execSQL("ALTER TABLE track_overrides ADD COLUMN kind TEXT")
             }
 
+            12 -> {
+                db.execSQL("ALTER TABLE track_overrides ADD COLUMN copyright TEXT")
+            }
+
             // v5 —— 0.6.1：用户手动修改的歌曲信息（按文件路径记录；不改动音乐文件本身）
             5 -> {
                 db.execSQL(
@@ -235,6 +239,6 @@ class MusicDatabase(context: Context) :
 
     companion object {
         private const val NAME = "jianyin.db"
-        const val VERSION = 11
+        const val VERSION = 12
     }
 }

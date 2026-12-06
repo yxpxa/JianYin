@@ -7,8 +7,10 @@ data class TrackOverride(
     val album: String? = null,
     /** true = 有声内容；null = 歌曲（默认） */
     val spoken: Boolean? = null,
+    /** 版权信息；"" = 不显示文件里的 */
+    val copyright: String? = null,
 ) {
-    val isEmpty: Boolean get() = title == null && artist == null && album == null && spoken == null
+    val isEmpty: Boolean get() = title == null && artist == null && album == null && spoken == null && copyright == null
 
     /** 把修改套用到扫描得到的歌曲上 */
     fun applyTo(track: Track): Track = track.copy(
@@ -16,6 +18,7 @@ data class TrackOverride(
         artist = artist ?: track.artist,
         album = album ?: track.album,
         spoken = spoken ?: track.spoken,
+        copyright = copyright ?: track.copyright,
     )
 }
 
@@ -24,13 +27,14 @@ class TrackOverrideDao(private val database: MusicDatabase) {
 
     fun all(): Map<String, TrackOverride> {
         val result = HashMap<String, TrackOverride>()
-        database.readableDatabase.rawQuery("SELECT path, title, artist, album, kind FROM track_overrides", null).use { c ->
+        database.readableDatabase.rawQuery("SELECT path, title, artist, album, kind, copyright FROM track_overrides", null).use { c ->
             while (c.moveToNext()) {
                 result[c.getString(0)] = TrackOverride(
                     title = if (c.isNull(1)) null else c.getString(1),
                     artist = if (c.isNull(2)) null else c.getString(2),
                     album = if (c.isNull(3)) null else c.getString(3),
                     spoken = if (!c.isNull(4) && c.getString(4) == KIND_SPOKEN) true else null,
+                    copyright = if (c.isNull(5)) null else c.getString(5),
                 )
             }
         }
@@ -43,10 +47,11 @@ class TrackOverrideDao(private val database: MusicDatabase) {
             return
         }
         database.writableDatabase.execSQL(
-            "INSERT OR REPLACE INTO track_overrides (path, title, artist, album, kind, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO track_overrides (path, title, artist, album, kind, copyright, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             arrayOf<Any?>(
                 path, override.title, override.artist, override.album,
                 if (override.spoken == true) KIND_SPOKEN else null,
+                override.copyright,
                 System.currentTimeMillis(),
             ),
         )

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -238,7 +239,7 @@ fun SettingsScreen(
         if (uri != null) {
             // 换了文件夹：释放旧文件夹的授权（系统对授权数量有上限）
             val old = treeUri
-            if (old != null && old != uri.toString()) {
+            if (old != null && !old.startsWith("/") && old != uri.toString()) {
                 runCatching {
                     context.contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
@@ -376,16 +377,79 @@ fun SettingsScreen(
                     onCheckedChange = vm::setKaraokeSmartAlign,
                 )
             }
+            // 歌词文件夹：有"所有文件访问"权限时用简音自己的文件夹浏览；没有时先引导开启（不开就用系统选择器）
+            var showLyricsFolder by remember { mutableStateOf(false) }
+            var askAllFiles by remember { mutableStateOf(false) }
+            var waitingAllFiles by remember { mutableStateOf(false) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                // 从系统设置页回来：开了就直接打开文件夹浏览
+                if (waitingAllFiles) {
+                    waitingAllFiles = false
+                    if (com.yang.jianyin.ui.library.Permissions.hasAllFiles(context)) showLyricsFolder = true
+                }
+            }
             SettingItem(
                 title = "歌词文件夹",
-                value = treeUri?.let { folderLabel(it) } ?: "未设置",
-                onClick = { folderPicker.launch(null) },
+                value = treeUri?.let { if (it.startsWith("/")) scanFolderLabel(it) else folderLabel(it) } ?: "未设置",
+                onClick = {
+                    if (com.yang.jianyin.ui.library.Permissions.hasAllFiles(context)) showLyricsFolder = true else askAllFiles = true
+                },
             )
+            if (askAllFiles) {
+                AlertDialog(
+                    onDismissRequest = { askAllFiles = false },
+                    title = { Text("开启\"所有文件访问\"") },
+                    text = {
+                        Text(
+                            "安卓 11 起，\"音乐和音频\"权限看不到 .lrc 歌词文件。开启\"所有文件访问\"后，简音可以用自己的文件夹浏览选歌词文件夹，" +
+                                "也能读到歌曲旁边的 .lrc。只用来读取歌词，不会修改或上传你的文件；不开也可以用系统文件夹选择器。",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            askAllFiles = false
+                            waitingAllFiles = true
+                            com.yang.jianyin.ui.library.Permissions.openAllFilesSettings(context)
+                        }) { Text("去开启") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            askAllFiles = false
+                            folderPicker.launch(null)
+                        }) { Text("用系统选择器") }
+                    },
+                )
+            }
+            if (showLyricsFolder) {
+                LyricsFolderDialog(
+                    vm = vm,
+                    startPath = treeUri?.takeIf { it.startsWith("/") },
+                    onPick = { path ->
+                        showLyricsFolder = false
+                        // 以前用系统选择器授权过的：释放旧授权
+                        treeUri?.takeIf { !it.startsWith("/") }?.let { old ->
+                            runCatching {
+                                context.contentResolver.releasePersistableUriPermission(Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                        }
+                        vm.setLyricsFolder(path)
+                        vm.toast("已设置歌词文件夹：${scanFolderLabel(path)}")
+                    },
+                    onSystemPicker = {
+                        showLyricsFolder = false
+                        folderPicker.launch(null)
+                    },
+                    onDismiss = { showLyricsFolder = false },
+                )
+            }
 
             // ---------------- 音乐库 ----------------
             SectionTitle("音乐库")
             SettingItem("重新扫描", value = "${tracks.size} 首", onClick = vm::rescan)
-            // 扫描指定文件夹（含子文件夹）：新建的文件夹系统没收录时用；只用来定位路径，不需要长期授权
+            // 扫描指定文件夹（含子文件夹）：新建的文件夹系统没收录时用。用简音自己的文件夹浏览（不弹系统"允许访问"）；
+            // 浏览不了的手机才用系统文件夹选择器（只取路径，不需要长期授权）
+            var showScanFolder by remember { mutableStateOf(false) }
+            val lastScanFolder by vm.lastScanFolder.collectAsStateWithLifecycle()
             val scanFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
                 val docId = uri?.let { runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull() } ?: return@rememberLauncherForActivityResult
                 val path = when {
@@ -396,7 +460,25 @@ fun SettingsScreen(
                 }
                 if (path == null) vm.toast("无法识别这个文件夹，请选手机存储或 SD 卡里的文件夹") else vm.scanPickedFolder(path.trimEnd('/'))
             }
-            SettingItem("扫描指定文件夹", onClick = { scanFolderPicker.launch(null) })
+            SettingItem(
+                "扫描指定文件夹",
+                value = lastScanFolder?.let { scanFolderLabel(it) },
+                onClick = { showScanFolder = true },
+            )
+            if (showScanFolder) {
+                ScanFolderDialog(
+                    vm = vm,
+                    onScan = { path ->
+                        showScanFolder = false
+                        vm.scanPickedFolder(path)
+                    },
+                    onSystemPicker = {
+                        showScanFolder = false
+                        scanFolderPicker.launch(null)
+                    },
+                    onDismiss = { showScanFolder = false },
+                )
+            }
             SettingItem("FTP 缓存上限", value = "$ftpCacheGb GB", onClick = { editingCache = true })
             SettingItem(
                 title = "重复歌曲",
@@ -1156,8 +1238,23 @@ private fun SettingItem(title: String, value: String? = null, onClick: (() -> Un
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                // 值很长时（如文件夹路径）不挤掉左边的标题
+                modifier = Modifier.widthIn(max = 220.dp),
             )
         }
+    }
+}
+
+/** 扫描文件夹的显示路径：手机存储下的显示相对路径（如 Music/qqmusic），SD 卡加"SD 卡/" */
+private fun scanFolderLabel(path: String): String {
+    @Suppress("DEPRECATION")
+    val internal = android.os.Environment.getExternalStorageDirectory().absolutePath
+    return when {
+        path == internal -> "手机存储"
+        path.startsWith("$internal/") -> path.removePrefix("$internal/")
+        path.startsWith("/storage/") -> "SD 卡/" + path.removePrefix("/storage/").substringAfter('/')
+        else -> path
     }
 }
 

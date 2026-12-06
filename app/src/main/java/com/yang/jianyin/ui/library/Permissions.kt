@@ -42,6 +42,28 @@ object Permissions {
 
     fun hasVideo(context: Context): Boolean = videoPermissions().any { granted(context, it) }
 
+    /**
+     * 能否直接读手机里的任意文件（歌词 .lrc 等）：Android 11+ 要"所有文件访问"；更早的系统有读取存储权限就行。
+     */
+    fun hasAllFiles(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.os.Environment.isExternalStorageManager()
+        } else {
+            granted(context, Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+
+    /** 打开"所有文件访问"设置页（直接到简音这一项；个别系统不支持时打开总列表） */
+    fun openAllFilesSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val direct = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(direct) }.onFailure {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
+
     /** 打开本 App 的系统设置页（用户之前点了"拒绝且不再询问"时用） */
     fun openAppSettings(context: Context) {
         val intent = Intent(

@@ -23,6 +23,8 @@ data class Track(
     val dateModified: Long,
     /** 有声内容（讲解、朗读、访谈等，不是歌曲）：AI 按内容介绍、不插播 AI 播客、不在线搜歌词 */
     val spoken: Boolean = false,
+    /** 手动填写的版权信息（null = 用文件里的；"" = 不显示文件里的） */
+    val copyright: String? = null,
 ) {
     val contentUri: Uri
         get() = if (isRemote) Uri.parse(path) else contentUriOf(id)

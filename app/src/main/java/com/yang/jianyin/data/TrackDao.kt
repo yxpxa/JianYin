@@ -47,8 +47,12 @@ class TrackDao(private val database: MusicDatabase) {
         try {
             // 现有歌曲：id → 路径
             val existingPaths = HashMap<Long, String>()
-            db.rawQuery("SELECT id, path FROM tracks", null).use { c ->
-                while (c.moveToNext()) existingPaths[c.getLong(0)] = c.getString(1)
+            val existingSizes = HashMap<Long, Long>()
+            db.rawQuery("SELECT id, path, size FROM tracks", null).use { c ->
+                while (c.moveToNext()) {
+                    existingPaths[c.getLong(0)] = c.getString(1)
+                    existingSizes[c.getLong(0)] = c.getLong(2)
+                }
             }
             val existing = existingPaths.keys
             val incoming = scanned.mapTo(HashSet()) { it.id }
@@ -57,9 +61,23 @@ class TrackDao(private val database: MusicDatabase) {
             // 系统媒体库重建后，同一个文件可能换了新 id。
             // 按文件路径找出"旧 id → 新 id"，把收藏、歌单、播放记录迁移过去。
             val removedByPath = toRemove.associateBy { existingPaths.getValue(it) }
-            val remap = scanned
+            val byPath = scanned
                 .filter { it.id !in existing }
                 .mapNotNull { t -> removedByPath[t.path]?.let { oldId -> oldId to t.id } }
+            // 用文件管理器把歌移到别的文件夹：路径变了、id 也变了。文件名和大小都一样就当成同一首，
+            // 收藏、歌单、播放记录跟着迁移（同名同大小的有多个时不猜）
+            val matchedOld = byPath.mapTo(HashSet()) { it.first }
+            val matchedNew = byPath.mapTo(HashSet()) { it.second }
+            fun moveKey(path: String, size: Long) = path.substringAfterLast('/').lowercase() + "|" + size
+            val removedByName = (toRemove - matchedOld)
+                .groupBy { moveKey(existingPaths.getValue(it), existingSizes[it] ?: -1L) }
+                .filterValues { it.size == 1 }
+            val newByName = scanned
+                .filter { it.id !in existing && it.id !in matchedNew }
+                .groupBy { moveKey(it.path, it.size) }
+                .filterValues { it.size == 1 }
+            val byMove = newByName.mapNotNull { (key, list) -> removedByName[key]?.let { it.first() to list.first().id } }
+            val remap = byPath + byMove
 
             val delete = db.compileStatement("DELETE FROM tracks WHERE id = ?")
             for (id in toRemove) {
@@ -99,6 +117,15 @@ class TrackDao(private val database: MusicDatabase) {
                         "UPDATE OR IGNORE $table SET track_id = ? WHERE track_id = ?",
                         arrayOf<Any>(newId, oldId),
                     )
+                }
+            }
+            // 移动过的歌：手动修改的信息（按路径记的）也跟到新路径
+            val newPaths = scanned.associate { it.id to it.path }
+            for ((oldId, newId) in byMove) {
+                val from = existingPaths[oldId] ?: continue
+                val to = newPaths[newId] ?: continue
+                runCatching {
+                    db.execSQL("UPDATE OR IGNORE track_overrides SET path = ? WHERE path = ?", arrayOf<Any>(to, from))
                 }
             }
 

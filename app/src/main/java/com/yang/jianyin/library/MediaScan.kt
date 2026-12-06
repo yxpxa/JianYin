@@ -36,6 +36,8 @@ object MediaScan {
         val noMedia: Int,
         /** 有 .nomedia 的文件夹（最多记 5 个，用于提示） */
         val noMediaFolders: List<String>,
+        /** 媒体库里还记着、但文件已经不在了的（被文件管理器移走或删掉），已让系统更新 */
+        val stale: Int = 0,
     )
 
     /** 让系统媒体库立即读取这几个文件，按文件数多等一会儿（20 秒起，最多 3 分钟） */
@@ -77,7 +79,7 @@ object MediaScan {
      * 把手机存储（内部存储 + SD 卡）走一遍，找出媒体库里还没有的音频文件，交给系统收录。
      * 跳过 Android/、以 . 开头的隐藏文件夹；含 .nomedia 的文件夹系统不会收录，只计数用于提示。
      */
-    suspend fun findAndIndex(context: Context, known: Set<String>): FindResult {
+    suspend fun findAndIndex(context: Context, known: Set<String>, blank: List<String> = emptyList()): FindResult {
         val noMediaFolders = ArrayList<String>()
         val found = withContext(Dispatchers.IO) {
             val out = ArrayList<String>()
@@ -94,12 +96,26 @@ object MediaScan {
         val noMediaSet = noMediaFolders.map { it.trimEnd('/') + "/" }
         val (blocked, candidates) = found.partition { p -> noMediaSet.any { p.startsWith(it) } }
         val missing = candidates.filter { it !in known }
-        scanFiles(context, missing)
-        return FindResult(missing, blocked.size, noMediaFolders.filter { f -> blocked.any { it.startsWith(f.trimEnd('/') + "/") } }.take(5))
+        // 有的文件管理器移动文件时不通知系统：媒体库里还是旧路径（文件已不在），新位置又没收录。
+        // 旧路径也交给系统扫描，系统发现文件不在了会删掉这条记录
+        val stale = withContext(Dispatchers.IO) {
+            known.filter { !File(it).exists() }
+                // 一大半都"不存在"说明这台手机不让直接读文件，不当成旧记录
+                .takeIf { it.size * 2 <= known.size }
+                .orEmpty()
+        }
+        // blank：系统登记了但没读信息的（时长 0），再让系统读一次
+        scanFiles(context, missing + stale + blank)
+        return FindResult(
+            missing,
+            blocked.size,
+            noMediaFolders.filter { f -> blocked.any { it.startsWith(f.trimEnd('/') + "/") } }.take(5),
+            stale.size,
+        )
     }
 
-    /** 内部存储和 SD 卡的根目录 */
-    private fun storageRoots(context: Context): List<File> {
+    /** 内部存储和 SD 卡的根目录（第一个是内部存储） */
+    fun storageRoots(context: Context): List<File> {
         val roots = LinkedHashSet<File>()
         @Suppress("DEPRECATION")
         roots += Environment.getExternalStorageDirectory()
@@ -110,6 +126,45 @@ object MediaScan {
             if (i > 0) roots += File(p.substring(0, i))
         }
         return roots.filter { it.isDirectory }
+    }
+
+    fun isAudio(f: File): Boolean = f.isFile && f.extension.lowercase() in AUDIO_EXT
+
+    /**
+     * 这个文件夹或它的上级文件夹里有没有 .nomedia（有的话系统不收录里面的音频）。返回有 .nomedia 的那个文件夹。
+     */
+    fun noMediaFolder(context: Context, dir: File): File? {
+        val roots = storageRoots(context).map { it.absolutePath }
+        var d: File? = dir
+        while (d != null) {
+            if (File(d, ".nomedia").exists()) return d
+            if (d.absolutePath in roots) break
+            d = d.parentFile
+        }
+        return null
+    }
+
+    /** 子文件夹里有 .nomedia 的（最多 [limit] 个） */
+    fun noMediaBelow(dir: File, limit: Int = 5): List<File> {
+        val out = ArrayList<File>()
+        fun go(d: File, depth: Int) {
+            if (depth > 8 || out.size >= limit) return
+            val children = d.listFiles() ?: return
+            for (c in children) {
+                if (!c.isDirectory || c.name.startsWith('.')) continue
+                if (File(c, ".nomedia").exists()) out += c
+                go(c, depth + 1)
+            }
+        }
+        go(dir, 0)
+        return out
+    }
+
+    /** 递归找音频文件（不交给系统） */
+    fun audioFilesIn(dir: File): List<String> {
+        val out = ArrayList<String>()
+        runCatching { walk(dir, out, null, depth = 0, counter = intArrayOf(0)) }
+        return out
     }
 
     /**

@@ -71,12 +71,19 @@ object TrackDetailsLoader {
             }
             if (track.isRemote) runCatching { extractor.release() }
 
+            // ---- 版权：手动填写的优先（"" = 不显示），否则读文件标签 ----
+            val copyright = when (val c = track.copyright) {
+                null -> EmbeddedTags.copyright(context, track)
+                else -> c.ifBlank { null }
+            }
+
             // ---- 组装显示内容 ----
             val rows = ArrayList<Pair<String, String>>()
             rows += "歌名" to track.title
             rows += "歌手" to track.displayArtist
             track.album?.let { rows += "专辑" to it }
             tags.forEach { (label, value) -> rows += label to value }
+            copyright?.let { rows += "版权" to it }
             rows += "时长" to formatDuration(track.durationMs)
 
             val filePath = if (track.isRemote) android.net.Uri.parse(track.path).path.orEmpty() else track.path

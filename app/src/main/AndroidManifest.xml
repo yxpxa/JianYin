@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 读取手机里的音乐：Android 13+ 用 READ_MEDIA_AUDIO，旧版本用 READ_EXTERNAL_STORAGE -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
@@ -9,6 +10,11 @@
     <!-- 从视频提取音频：列出手机里的视频（Android 13+；14+ 可只允许部分视频） -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- 所有文件访问（Android 11+）：读取歌词文件夹、歌曲旁的 .lrc，用简音自己的文件夹浏览代替系统文件夹选择器。
+         只在用户设置歌词文件夹时引导开启 -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <!-- 后台播放：前台服务 + 通知栏播放控件 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -34,6 +40,7 @@
 
     <application
         android:name=".JianYinApp"
+        android:requestLegacyExternalStorage="true"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"

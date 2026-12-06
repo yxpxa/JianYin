@@ -28,6 +28,8 @@ data class ScanResult(
     /** 在含 .nomedia 的文件夹里、系统不收录的音频文件数 */
     val noMedia: Int = 0,
     val noMediaFolders: List<String> = emptyList(),
+    /** 媒体库里还记着、文件已不在的旧记录数（被文件管理器移走/删除） */
+    val stale: Int = 0,
 )
 
 sealed interface ScanState {
@@ -102,6 +104,9 @@ class LibraryRepository(
 
     // ---------------- 加载与扫描 ----------------
 
+    /** 系统媒体库里已收录的全部音频路径 */
+    suspend fun indexedPaths(): Set<String> = withContext(Dispatchers.IO) { scanner.indexedPaths() }
+
     /** 从数据库加载全部数据（启动时用，很快） */
     suspend fun loadFromDatabase(): Unit = withContext(dbDispatcher) {
         setAllTracks(trackDao.getAll())
@@ -120,13 +125,20 @@ class LibraryRepository(
             _scanState.value = ScanState.Scanning
             try {
                 val found = if (findNew) {
-                    withContext(Dispatchers.IO) { MediaScan.findAndIndex(scanner.context, scanner.indexedPaths()) }
+                    withContext(Dispatchers.IO) { MediaScan.findAndIndex(scanner.context, scanner.indexedPaths(), scanner.blankPaths()) }
                 } else {
                     null
                 }
                 val result = withContext(dbDispatcher) {
                     val all = scanner.queryAll()
+                    // 找新歌时顺便去掉文件已经不在的（系统还没来得及更新的旧记录）
                     val kept = all.filter(ScanFilter::accept)
+                        .let { list ->
+                            if (!findNew) return@let list
+                            val existing = list.filter { java.io.File(it.path).exists() }
+                            // 一大半都"不存在"说明这台手机不让直接读文件（个别系统），这时不按文件判断
+                            if (existing.size * 2 < list.size) list else existing
+                        }
                     // 保护：系统一首都没返回（比如权限被收回），不要清空已有的索引和收藏
                     if (kept.isEmpty() && _allTracks.value.isNotEmpty()) {
                         throw IllegalStateException("没有读取到任何歌曲，已保留原有列表。请检查\"音乐和音频\"权限")
@@ -143,6 +155,7 @@ class LibraryRepository(
                         newlyIndexed = found?.indexed?.size ?: 0,
                         noMedia = found?.noMedia ?: 0,
                         noMediaFolders = found?.noMediaFolders.orEmpty(),
+                        stale = found?.stale ?: 0,
                     )
                 }
                 _scanState.value = ScanState.Done(result)
@@ -201,7 +214,14 @@ class LibraryRepository(
      * 修改歌曲信息（只保存在简音里，不改动音乐文件）。
      * 和原始信息一样的字段不保存；全部一样 = 恢复原始信息。返回修改后的歌曲。
      */
-    suspend fun editTrack(trackId: Long, title: String, artist: String?, album: String?, spoken: Boolean = false): Track? =
+    suspend fun editTrack(
+        trackId: Long,
+        title: String,
+        artist: String?,
+        album: String?,
+        spoken: Boolean = false,
+        copyright: String? = null,
+    ): Track? =
         withContext(dbDispatcher) {
             val original = rawTracks.firstOrNull { it.id == trackId } ?: return@withContext null
             val override = TrackOverride(
@@ -209,6 +229,7 @@ class LibraryRepository(
                 artist = artist?.trim().orEmpty().takeIf { it.isNotEmpty() && it != original.artist },
                 album = album?.trim().orEmpty().takeIf { it.isNotEmpty() && it != original.album },
                 spoken = if (spoken) true else null,
+                copyright = copyright,
             )
             overrideDao.set(original.path, override)
             setAllTracks(rawTracks)

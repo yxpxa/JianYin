@@ -16,6 +16,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,16 @@ fun EditTrackDialog(
     var artist by remember(track.id) { mutableStateOf(track.artist.orEmpty()) }
     var album by remember(track.id) { mutableStateOf(track.album.orEmpty()) }
     var spoken by remember(track.id) { mutableStateOf(track.spoken) }
+    // 版权：文件里的（异步读）和当前显示的（手动填的优先）
+    var fileCopyright by remember(track.id) { mutableStateOf<String?>(null) }
+    var copyright by remember(track.id) { mutableStateOf(track.copyright.orEmpty()) }
+    var copyrightLoaded by remember(track.id) { mutableStateOf(false) }
+    LaunchedEffect(track.id) {
+        val f = vm.fileCopyright(track)
+        fileCopyright = f
+        if (track.copyright == null) copyright = f.orEmpty()
+        copyrightLoaded = true
+    }
 
     // 文件名里的"歌手 - 歌名"，一键填入
     val fileName = remember(track.path) { track.path.substringAfterLast('/').substringBeforeLast('.') }
@@ -76,6 +87,15 @@ fun EditTrackDialog(
                     onValueChange = { album = it.take(100) },
                     label = { Text("专辑（可不填）") },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = copyright,
+                    onValueChange = { copyright = it.take(200) },
+                    label = { Text("版权（可不填）") },
+                    placeholder = { Text(if (copyrightLoaded) "如 ℗ 1991 新艺宝唱片" else "读取中…") },
+                    singleLine = true,
+                    enabled = copyrightLoaded,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -132,9 +152,15 @@ fun EditTrackDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = title.isNotBlank(),
+                enabled = title.isNotBlank() && copyrightLoaded,
                 onClick = {
-                    vm.editTrackInfo(track.id, title, artist, album, spoken) {
+                    // 和文件里的一样 → 不另存；清空了文件里有的 → 存 ""（不显示）
+                    val c = copyright.trim()
+                    val copyrightOverride = when {
+                        c == fileCopyright.orEmpty() -> null
+                        else -> c
+                    }
+                    vm.editTrackInfo(track.id, title, artist, album, spoken, copyrightOverride) {
                         onSaved()
                     }
                     onDismiss()

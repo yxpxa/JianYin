@@ -157,6 +157,7 @@ fun HomeScreen(
                     if (dup.exactCopyCount > 0) add("${dup.exactCopyCount} 首完全相同的已自动去重")
                     if (dup.unresolvedCount > 0) add("${dup.unresolvedCount} 组同名歌曲待选择（设置 › 重复歌曲）")
                     if (r.newlyIndexed > 0) add("找到 ${r.newlyIndexed} 个系统还没收录的音频文件，已收录")
+                    if (r.stale > 0) add("${r.stale} 个已被移走或删除的文件已从列表去掉")
                     if (r.noMedia > 0) {
                         val where = r.noMediaFolders.joinToString("、") { it.trimEnd('/').substringAfterLast('/') }
                         add("${r.noMedia} 个音频文件所在文件夹有 .nomedia（$where），系统不收录，删掉 .nomedia 后再扫描")

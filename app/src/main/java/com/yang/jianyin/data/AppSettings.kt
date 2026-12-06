@@ -237,6 +237,11 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_EXTRACT_COVER, true)
         set(value) = prefs.edit { putBoolean(KEY_EXTRACT_COVER, value) }
 
+    /** 上次"扫描指定文件夹"扫的文件夹（绝对路径） */
+    var lastScanFolder: String?
+        get() = prefs.getString(KEY_LAST_SCAN_FOLDER, null)
+        set(value) = prefs.edit { putString(KEY_LAST_SCAN_FOLDER, value) }
+
     /** 睡眠定时"自定义"上次选的分钟数（1–480，默认 20） */
     var sleepCustomMinutes: Int
         get() = prefs.getInt(KEY_SLEEP_CUSTOM_MINUTES, 20).coerceIn(1, 480)
@@ -456,7 +461,7 @@ class AppSettings(context: Context) {
         const val THEME_DARK = 2
 
         /** 当前扫描规则版本：0.0.1 = 1，0.0.2（乱码修复、文件名解析）= 2 */
-        const val SCAN_RULES_VERSION = 2
+        const val SCAN_RULES_VERSION = 3 // 3：系统读不出时长的歌自己读（1.5.8）
 
         private const val KEY_LAST_TRACK_ID = "last_track_id"
         private const val KEY_LAST_POSITION_MS = "last_position_ms"
@@ -477,6 +482,7 @@ class AppSettings(context: Context) {
         private const val KEY_EXTRACT_ARTIST = "extract_artist"
         private const val KEY_EXTRACT_PLAYLIST = "extract_playlist"
         private const val KEY_EXTRACT_COVER = "extract_cover"
+        private const val KEY_LAST_SCAN_FOLDER = "last_scan_folder"
         private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
         private const val KEY_SCAN_RULES_VERSION = "scan_rules_version"
         private const val KEY_SORT_ORDER = "sort_order"
