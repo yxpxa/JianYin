@@ -153,6 +153,8 @@ fun TagEditorDialog(
                                         val tags = vm.aiTagTrack(track)
                                         selected.clear()
                                         selected.addAll(tags.filter { it != AiService.UNKNOWN_TAG })
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e // 换歌、重新搜索、关闭窗口时取消，不算失败
                                     } catch (e: Exception) {
                                         aiError = e.message ?: e.javaClass.simpleName
                                     }

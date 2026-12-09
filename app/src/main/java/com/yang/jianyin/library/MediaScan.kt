@@ -79,15 +79,27 @@ object MediaScan {
      * 把手机存储（内部存储 + SD 卡）走一遍，找出媒体库里还没有的音频文件，交给系统收录。
      * 跳过 Android/、以 . 开头的隐藏文件夹；含 .nomedia 的文件夹系统不会收录，只计数用于提示。
      */
-    suspend fun findAndIndex(context: Context, known: Set<String>, blank: List<String> = emptyList()): FindResult {
+    /**
+     * [fullStorage] = false（默认，快）：只走常放音乐的文件夹——Music、Download、Audiobooks、Podcasts，
+     * 以及曲库里已有歌曲所在的顶层文件夹（如 qqmusic、netease）、上次"扫描指定文件夹"的文件夹。
+     * true：整个手机存储都走一遍（慢，文件多时要几十秒）。
+     */
+    suspend fun findAndIndex(
+        context: Context,
+        known: Set<String>,
+        blank: List<String> = emptyList(),
+        fullStorage: Boolean = false,
+        extraFolders: List<String> = emptyList(),
+    ): FindResult {
         val noMediaFolders = ArrayList<String>()
         val found = withContext(Dispatchers.IO) {
             val out = ArrayList<String>()
             val counter = intArrayOf(0)
             val noMedia = ArrayList<String>()
-            for (root in storageRoots(context)) {
+            val roots = if (fullStorage) storageRoots(context) else quickRoots(context, known, extraFolders)
+            for (root in roots) {
                 ensureActive()
-                runCatching { walk(root, out, noMedia, depth = 0, counter = counter) }
+                runCatching { walk(root, out, noMedia, depth = 0, counter = counter, full = fullStorage) }
             }
             noMediaFolders += noMedia.map { it }.distinct()
             out
@@ -113,6 +125,39 @@ object MediaScan {
             stale.size,
         )
     }
+
+    /** 快速扫描走的文件夹（去掉互相包含的） */
+    private fun quickRoots(context: Context, known: Set<String>, extra: List<String>): List<File> {
+        val out = LinkedHashSet<String>()
+        for (root in storageRoots(context)) {
+            val r = root.absolutePath
+            QUICK_FOLDERS.forEach { out += "$r/$it" }
+            // 曲库里已有歌曲所在的顶层文件夹（如 /storage/emulated/0/qqmusic）
+            known.asSequence()
+                .filter { it.startsWith("$r/") }
+                .map { it.removePrefix("$r/").substringBefore('/', "") }
+                .filter { it.isNotEmpty() && !it.startsWith('.') && !it.equals("Android", true) && it !in SKIP_TOP }
+                .distinct()
+                .forEach { out += "$r/$it" }
+        }
+        out += extra
+        val dirs = out.map(::File).filter { it.isDirectory }
+        // 去掉被别的文件夹包含的
+        return dirs.filter { d -> dirs.none { o -> o != d && d.absolutePath.startsWith(o.absolutePath + "/") } }
+    }
+
+    /** 快速扫描固定会看的文件夹 */
+    private val QUICK_FOLDERS = listOf("Music", "Download", "Audiobooks", "Podcasts")
+
+    /** 快速扫描跳过的顶层文件夹（照片、视频、截图，基本不放歌） */
+    private val SKIP_TOP = setOf("DCIM", "Pictures", "Movies", "Screenshots")
+
+    /** 一看扩展名就知道不是音频、也不会是文件夹的，不用再问系统（每问一次都要经过存储层，慢） */
+    private val SKIP_EXT = setOf(
+        "jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "mp4", "mkv", "mov", "avi", "3gp", "ts",
+        "txt", "lrc", "log", "json", "xml", "db", "apk", "zip", "rar", "7z", "pdf", "doc", "docx",
+        "xls", "xlsx", "ppt", "pptx", "html", "js", "css", "tmp", "dat", "thumbnail", "nomedia",
+    )
 
     /** 内部存储和 SD 卡的根目录（第一个是内部存储） */
     fun storageRoots(context: Context): List<File> {
@@ -170,22 +215,31 @@ object MediaScan {
     /**
      * 递归收集音频文件。[noMedia] 不为 null 时：遇到含 .nomedia 的文件夹记下来（里面的文件照样收集，交给调用方区分）。
      */
-    private fun walk(dir: File, out: MutableList<String>, noMedia: MutableList<String>?, depth: Int, counter: IntArray) {
+    private fun walk(
+        dir: File,
+        out: MutableList<String>,
+        noMedia: MutableList<String>?,
+        depth: Int,
+        counter: IntArray,
+        full: Boolean = true,
+    ) {
         if (depth > 12 || counter[0] > MAX_ENTRIES) return
-        val children = dir.listFiles() ?: return
-        if (noMedia != null && children.any { it.isFile && it.name.equals(".nomedia", ignoreCase = true) }) {
-            noMedia += dir.absolutePath
-        }
-        for (f in children) {
+        val names = dir.list() ?: return
+        // 先只看名字（不问系统文件属性），这一步最省时间
+        if (noMedia != null && names.any { it.equals(".nomedia", ignoreCase = true) }) noMedia += dir.absolutePath
+        for (name in names) {
             counter[0]++
-            val name = f.name
-            if (f.isDirectory) {
-                if (name.startsWith('.')) continue
-                if (depth == 0 && name.equals("Android", ignoreCase = true)) continue
-                walk(f, out, noMedia, depth + 1, counter)
-            } else if (f.extension.lowercase() in AUDIO_EXT && f.length() >= MIN_BYTES) {
-                out += f.absolutePath
+            if (name.startsWith('.')) continue
+            val ext = name.substringAfterLast('.', "").lowercase()
+            if (ext in AUDIO_EXT) {
+                val f = File(dir, name)
+                if (f.length() >= MIN_BYTES) out += f.absolutePath
+                continue
             }
+            if (ext in SKIP_EXT) continue
+            if (depth == 0 && (name.equals("Android", ignoreCase = true) || (!full && name in SKIP_TOP))) continue
+            val f = File(dir, name)
+            if (f.isDirectory) walk(f, out, noMedia, depth + 1, counter, full)
         }
     }
 }

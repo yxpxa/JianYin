@@ -159,6 +159,8 @@ fun LyricsSearchDialog(
         error = null
         try {
             results = vm.searchLyricsCandidates(track.id, title.trim(), artist.trim().ifEmpty { null })
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // 换歌、重新搜索、关闭窗口时取消，不算失败
         } catch (e: Exception) {
             error = e.message ?: e.javaClass.simpleName
         }

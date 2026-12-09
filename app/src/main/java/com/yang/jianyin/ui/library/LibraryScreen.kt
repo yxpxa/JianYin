@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,6 +73,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.yang.jianyin.library.ArtistGroup
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,6 +101,7 @@ import com.yang.jianyin.ui.components.ConfirmDialog
 import com.yang.jianyin.ui.components.EmptyState
 import com.yang.jianyin.ui.components.TextInputDialog
 import com.yang.jianyin.ui.components.TrackList
+import com.yang.jianyin.ui.components.ViewModeToggle
 import com.yang.jianyin.ui.components.playAllHeader
 import com.yang.jianyin.data.QueueSource
 import com.yang.jianyin.ui.components.PlaylistEqDialog
@@ -269,6 +283,7 @@ private const val FIRST_PLAYLIST_INDEX = 2
 /** 列表/宫格设置按标签页分别记 */
 private const val GRID_SONGS = "songs"
 private const val GRID_FAVORITES = "favorites"
+private const val GRID_ARTIST = "artist"
 private const val GRID_PLAYLISTS = "playlists"
 
 // ======================= 歌曲 =======================
@@ -389,16 +404,20 @@ private fun ArtistsTab(vm: MainViewModel, padding: PaddingValues, active: Boolea
     if (open != null) {
         BackHandler(enabled = active) { openName = null }
         val source = QueueSource("歌手 · ${open.name}")
+        val grid by vm.gridMode(GRID_ARTIST).collectAsStateWithLifecycle()
         TrackList(
             tracks = open.tracks,
             vm = vm,
             contentPadding = padding,
             source = source,
+            grid = grid,
             header = {
+                // 第一行：← 歌手名，右侧列表/宫格切换（点歌曲就能播放，不放播放按钮）
                 item(key = "artist_header") {
-                    BackTitleRow(open.name, "${open.tracks.size} 首") { openName = null }
+                    BackTitleRow(open.name, null, onBack = { openName = null }) {
+                        ViewModeToggle(grid) { vm.setGridMode(GRID_ARTIST, it) }
+                    }
                 }
-                playAllHeader(open.tracks.size) { vm.playAll(open.tracks, source) }
             },
         )
         return
@@ -408,60 +427,164 @@ private fun ArtistsTab(vm: MainViewModel, padding: PaddingValues, active: Boolea
         EmptyState(padding = padding, title = "还没有歌曲", message = "扫描到手机里的歌曲后，这里按歌手列出。")
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = padding) {
-        var lastLetter: Char? = null
-        artists.forEach { a ->
-            // 拼音首字母分段（未知歌手放最后，不单独分段）
-            if (a.name != Track.UNKNOWN_ARTIST && a.letter != lastLetter) {
-                lastLetter = a.letter
-                val letter = a.letter
-                item(key = "letter_$letter") {
+    // 先排好每一行（字母分段 + 歌手），记下每个字母在列表里的位置，右侧字母条点一下直接跳过去
+    val rows = remember(artists) {
+        val out = ArrayList<Any>()
+        var last: Char? = null
+        for (a in artists) {
+            if (a.name != Track.UNKNOWN_ARTIST && a.letter != last) {
+                last = a.letter
+                out += a.letter
+            }
+            out += a
+        }
+        out
+    }
+    val letterIndex = remember(rows) {
+        rows.withIndex().filter { it.value is Char }.associate { (it.value as Char) to it.index }
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var activeLetter by remember { mutableStateOf<Char?>(null) }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = padding) {
+            items(rows, key = { r -> if (r is Char) "letter_$r" else "artist_" + (r as ArtistGroup).name }) { r ->
+                if (r is Char) {
                     Text(
-                        letter.toString(),
+                        r.toString(),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp),
                     )
+                } else {
+                    val a = r as ArtistGroup
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { openName = a.name }
+                            // 右边留出字母条的位置
+                            .padding(start = 16.dp, end = if (letterIndex.size > 1) 24.dp else 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AlbumArt(trackId = a.coverTrackId, size = 48.dp, cornerRadius = 24.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(a.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${a.tracks.size} 首",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { vm.playAll(a.tracks, QueueSource("歌手 · ${a.name}")) }) {
+                            Icon(
+                                painterResource(R.drawable.ic_play),
+                                contentDescription = "播放${a.name}的歌",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
-            item(key = "artist_" + a.name) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { openName = a.name }
-                        .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AlbumArt(trackId = a.coverTrackId, size = 48.dp, cornerRadius = 24.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(a.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "${a.tracks.size} 首",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { vm.playAll(a.tracks, QueueSource("歌手 · ${a.name}")) }) {
-                        Icon(
-                            painterResource(R.drawable.ic_play),
-                            contentDescription = "播放${a.name}的歌",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+        }
+        if (letterIndex.size > 1) {
+            LetterBar(
+                letters = letterIndex.keys.toList(),
+                active = activeLetter,
+                onActive = { activeLetter = it },
+                // 从顶到底占满高度（上下各留一点），字母均匀分开，好点
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .fillMaxHeight()
+                    .padding(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 8.dp),
+            ) { letter ->
+                letterIndex[letter]?.let { scope.launch { listState.scrollToItem(it) } }
             }
+        }
+        // 拖动字母条时，在列表中间显示大字母（不遮住右边的按钮）
+        activeLetter?.let { l ->
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
+            ) {
+                Text(l.toString(), color = MaterialTheme.colorScheme.onPrimary, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/**
+ * 右侧竖排的字母条（只列出现有歌手的首字母）：从上到下均匀分布，点一下或上下滑动跳到那个字母。
+ * 拖动时手指左右偏一点也不影响，字母条本身不动。
+ */
+@Composable
+private fun LetterBar(
+    letters: List<Char>,
+    active: Char?,
+    onActive: (Char?) -> Unit,
+    modifier: Modifier = Modifier,
+    onLetter: (Char) -> Unit,
+) {
+    val pick by rememberUpdatedState(onLetter)
+    val setActive by rememberUpdatedState(onActive)
+    val current by rememberUpdatedState(active)
+    var barHeight by remember { mutableIntStateOf(1) }
+    // 字母少时不拉得太开：每个字母最多占 36dp
+    val maxHeight = (letters.size * 36).dp
+    fun letterAt(y: Float): Char = letters[(y / barHeight * letters.size).toInt().coerceIn(0, letters.lastIndex)]
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly,
+        modifier = modifier
+            .heightIn(max = maxHeight)
+            .width(24.dp)
+            .onSizeChanged { barHeight = it.height.coerceAtLeast(1) }
+            .pointerInput(letters) {
+                detectTapGestures { o -> pick(letterAt(o.y)) }
+            }
+            .pointerInput(letters) {
+                detectVerticalDragGestures(
+                    onDragStart = { o -> letterAt(o.y).also { setActive(it); pick(it) } },
+                    onVerticalDrag = { change, _ ->
+                        change.consume()
+                        val l = letterAt(change.position.y)
+                        if (l != current) {
+                            setActive(l)
+                            pick(l)
+                        }
+                    },
+                    onDragEnd = { setActive(null) },
+                    onDragCancel = { setActive(null) },
+                )
+            },
+    ) {
+        letters.forEach { l ->
+            Text(
+                l.toString(),
+                fontSize = 12.sp,
+                fontWeight = if (l == active) FontWeight.Bold else FontWeight.Medium,
+                color = if (l == active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
 /** 二级页面顶部：← 标题 / 副标题 */
 @Composable
-private fun BackTitleRow(title: String, subtitle: String?, onBack: () -> Unit) {
+private fun BackTitleRow(
+    title: String,
+    subtitle: String?,
+    onBack: () -> Unit,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 4.dp, end = 16.dp, top = 4.dp),
+            .padding(start = 4.dp, end = 8.dp, top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
@@ -479,6 +602,7 @@ private fun BackTitleRow(title: String, subtitle: String?, onBack: () -> Unit) {
                 )
             }
         }
+        trailing()
     }
 }
 
@@ -518,7 +642,7 @@ private fun FavoritesContent(vm: MainViewModel, padding: PaddingValues, onBack: 
 
 /** 歌单列表里固定在第一个的"我喜欢" */
 @Composable
-private fun FavoritesRow(count: Int, onClick: () -> Unit, onPlay: () -> Unit) {
+private fun FavoritesRow(count: Int, coverTrackId: Long?, onClick: () -> Unit, onPlay: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -526,7 +650,15 @@ private fun FavoritesRow(count: Int, onClick: () -> Unit, onPlay: () -> Unit) {
             .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconTile(R.drawable.ic_favorite)
+        // 封面：第一首喜欢的歌的封面 + 右上角红心；还没有喜欢的歌时显示心形图标
+        if (coverTrackId != null) {
+            Box(Modifier.size(48.dp)) {
+                AlbumArt(trackId = coverTrackId, size = 48.dp)
+                HeartBadge(Modifier.align(Alignment.TopEnd), 16.dp)
+            }
+        } else {
+            IconTile(R.drawable.ic_favorite)
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("我喜欢", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
@@ -538,15 +670,24 @@ private fun FavoritesRow(count: Int, onClick: () -> Unit, onPlay: () -> Unit) {
     }
 }
 
+/** 封面右上角的红心（白色描边，任何封面上都看得清） */
+@Composable
+private fun HeartBadge(modifier: Modifier, size: Dp) {
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_favorite), contentDescription = null, tint = Color.White, modifier = Modifier.size(size))
+        Icon(painterResource(R.drawable.ic_favorite), contentDescription = null, tint = Color(0xFFE53935), modifier = Modifier.size(size * 0.78f))
+    }
+}
+
 /** 宫格模式的"我喜欢" */
 @Composable
-private fun FavoritesGridCell(count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun FavoritesGridCell(count: Int, coverTrackId: Long?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
     ) {
-        Box(
+        BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
@@ -554,12 +695,17 @@ private fun FavoritesGridCell(count: Int, modifier: Modifier = Modifier, onClick
                 .background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                painterResource(R.drawable.ic_favorite),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(40.dp),
-            )
+            if (coverTrackId != null) {
+                AlbumArt(trackId = coverTrackId, size = maxWidth, cornerRadius = 10.dp, pixels = ArtworkLoader.MEDIUM_PX)
+                HeartBadge(Modifier.align(Alignment.TopEnd).padding(6.dp), 24.dp)
+            } else {
+                Icon(
+                    painterResource(R.drawable.ic_favorite),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(40.dp),
+                )
+            }
         }
         Text("我喜欢", style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp))
         Text(
@@ -674,7 +820,7 @@ private fun PlaylistsTab(
                 ) {
                     row.forEach { p ->
                         if (p == null) {
-                            FavoritesGridCell(favorites.size, Modifier.weight(1f)) { openFavorites = true }
+                            FavoritesGridCell(favorites.size, favorites.firstOrNull()?.id, Modifier.weight(1f)) { openFavorites = true }
                             return@forEach
                         }
                         PlaylistGridCell(
@@ -700,6 +846,7 @@ private fun PlaylistsTab(
             item(key = "favorites") {
                 FavoritesRow(
                     count = favorites.size,
+                    coverTrackId = favorites.firstOrNull()?.id,
                     onClick = { openFavorites = true },
                     onPlay = { vm.playAll(favorites, QueueSource.FAVORITES) },
                 )

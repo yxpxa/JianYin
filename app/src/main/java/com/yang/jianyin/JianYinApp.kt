@@ -81,6 +81,9 @@ class AppContainer(context: Context) {
     ).also { lib ->
         // 排除的文件夹：设置变化时立即重新计算歌曲库
         appScope.launch { settings.excludedFolders.collect { lib.setExcludedFolders(it) } }
+        // 扫描参数：最短时长、是否走遍整个存储
+        com.yang.jianyin.library.ScanFilter.minDurationMs = settings.minTrackSeconds * 1000L
+        lib.scanOptions = { settings.fullStorageScan to listOfNotNull(settings.lastScanFolder) }
     }
     val player = PlayerConnection(appContext)
 

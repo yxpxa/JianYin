@@ -106,6 +106,8 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
     val showTags: StateFlow<Boolean> = settings.showTags
 
     fun setShowTags(show: Boolean) = settings.setShowTags(show)
+    val discCover: StateFlow<Boolean> = settings.discCover
+    fun setDiscCover(on: Boolean) = settings.setDiscCover(on)
     val karaokeSmartAlign: StateFlow<Boolean> = settings.karaokeSmartAlign
     val onlineLyrics: StateFlow<Boolean> = settings.onlineLyrics
     val lyricsServer: StateFlow<LyricsServer> = settings.lyricsServer
@@ -439,6 +441,24 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    /** 官方网站地址（和检查更新用的一致） */
+    val officialSite: StateFlow<String> = settings.updateServer
+
+    /** 最短歌曲时长（秒） */
+    val minTrackSeconds: Int get() = settings.minTrackSeconds
+
+    /** 改最短时长后马上按新规则重新整理曲库（不用重新走存储） */
+    fun setMinTrackSeconds(seconds: Int) {
+        if (seconds == settings.minTrackSeconds) return
+        settings.minTrackSeconds = seconds
+        com.yang.jianyin.library.ScanFilter.minDurationMs = seconds * 1000L
+        viewModelScope.launch { scanAndRemember() }
+    }
+
+    var fullStorageScan: Boolean
+        get() = settings.fullStorageScan
+        set(value) { settings.fullStorageScan = value }
+
     /** 重新扫描：先找出系统还没收录的新歌交给系统，再同步曲库 */
     fun rescan() {
         viewModelScope.launch {
@@ -492,7 +512,7 @@ class MainViewModel(private val c: AppContainer) : ViewModel() {
                         }
                     }
                     val filtered = indexed - inLibrary.size
-                    if (filtered > 0) append("；$filtered 个被过滤（短于 30 秒，或在录音、铃声等文件夹）")
+                    if (filtered > 0) append("；$filtered 个被过滤（短于 ${com.yang.jianyin.library.ScanFilter.minDurationMs / 1000} 秒，或在录音、铃声等文件夹）")
                     // 和别的文件夹里完全相同的（复制过来的）会自动去重，只显示一份
                     val hidden = library.duplicates.value.hiddenIds
                     val dup = inLibrary.count { it.id in hidden }

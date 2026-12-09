@@ -43,6 +43,8 @@ fun AiIntroDialog(track: Track, vm: MainViewModel, onDismiss: () -> Unit) {
         error = null
         try {
             intro = vm.aiIntro(track, refresh = requestCount > 0)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // 换歌、重新搜索、关闭窗口时取消，不算失败
         } catch (e: Exception) {
             error = e.message ?: e.javaClass.simpleName
         }

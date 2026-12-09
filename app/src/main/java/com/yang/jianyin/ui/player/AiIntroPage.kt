@@ -1,5 +1,7 @@
 package com.yang.jianyin.ui.player
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,6 +96,8 @@ fun AiIntroPage(
         error = null
         try {
             intro = vm.aiIntro(t, refresh = request > 1)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // 换歌、重新搜索、关闭窗口时取消，不算失败
         } catch (e: Exception) {
             error = e.message ?: e.javaClass.simpleName
         }
@@ -199,23 +203,22 @@ private fun IntroPromptDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("AI 介绍提示词") },
+        // 编辑框：细边框、小内边距、正文字号（以前框太空、字太小）
         text = {
-            Column {
-                Text(
-                    "告诉 AI 怎么写介绍，比如语气、长短、侧重点。返回格式会自动加上，不用写；改完对之后新生成的介绍生效。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(4000) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 160.dp, max = 360.dp),
-                    textStyle = MaterialTheme.typography.bodySmall,
-                )
-            }
+            androidx.compose.foundation.text.BasicTextField(
+                value = text,
+                onValueChange = { text = it.take(4000) },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                    lineHeight = 24.sp,
+                ),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 200.dp, max = 420.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
         },
         confirmButton = {
             TextButton(onClick = {

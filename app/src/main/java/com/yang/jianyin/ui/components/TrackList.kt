@@ -336,11 +336,15 @@ fun ListHeaderRow(
     ) {
         content()
         Spacer(Modifier.weight(1f))
-        if (grid != null) {
-            ViewModeButton(R.drawable.ic_view_list, "列表显示", selected = !grid) { onGridChange(false) }
-            ViewModeButton(R.drawable.ic_grid_view, "宫格显示", selected = grid) { onGridChange(true) }
-        }
+        if (grid != null) ViewModeToggle(grid, onGridChange)
     }
+}
+
+/** 列表 / 宫格切换的两个小按钮 */
+@Composable
+fun ViewModeToggle(grid: Boolean, onGridChange: (Boolean) -> Unit) {
+    ViewModeButton(R.drawable.ic_view_list, "列表显示", selected = !grid) { onGridChange(false) }
+    ViewModeButton(R.drawable.ic_grid_view, "宫格显示", selected = grid) { onGridChange(true) }
 }
 
 /** 列表顶部的小号按钮（播放、新建歌单、自动歌单） */

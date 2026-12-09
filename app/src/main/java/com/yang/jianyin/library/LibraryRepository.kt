@@ -51,6 +51,10 @@ class LibraryRepository(
     private val overrideDao: TrackOverrideDao,
     private val appScope: CoroutineScope,
 ) {
+    /** 扫描参数：（是否走遍整个存储, 额外要看的文件夹），由 AppContainer 设置 */
+    @Volatile
+    var scanOptions: () -> Pair<Boolean, List<String>> = { false to emptyList() }
+
     /** 所有数据库写操作排队执行，避免并发写入的先后顺序问题 */
     private val dbDispatcher = Dispatchers.IO.limitedParallelism(1)
 
@@ -125,7 +129,9 @@ class LibraryRepository(
             _scanState.value = ScanState.Scanning
             try {
                 val found = if (findNew) {
-                    withContext(Dispatchers.IO) { MediaScan.findAndIndex(scanner.context, scanner.indexedPaths(), scanner.blankPaths()) }
+                    withContext(Dispatchers.IO) { scanOptions().let { (full, extra) ->
+                        MediaScan.findAndIndex(scanner.context, scanner.indexedPaths(), scanner.blankPaths(), full, extra)
+                    } }
                 } else {
                     null
                 }

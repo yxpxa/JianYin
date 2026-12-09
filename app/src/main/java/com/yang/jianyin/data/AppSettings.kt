@@ -237,6 +237,16 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_EXTRACT_COVER, true)
         set(value) = prefs.edit { putBoolean(KEY_EXTRACT_COVER, value) }
 
+    /** 最短歌曲时长（秒）：短于它的音频不进曲库 */
+    var minTrackSeconds: Int
+        get() = prefs.getInt(KEY_MIN_TRACK_SECONDS, 30)
+        set(value) = prefs.edit { putInt(KEY_MIN_TRACK_SECONDS, value) }
+
+    /** 重新扫描时走遍整个手机存储（慢）；关闭时只看常放音乐的文件夹 */
+    var fullStorageScan: Boolean
+        get() = prefs.getBoolean(KEY_FULL_STORAGE_SCAN, false)
+        set(value) = prefs.edit { putBoolean(KEY_FULL_STORAGE_SCAN, value) }
+
     /** 上次"扫描指定文件夹"扫的文件夹（绝对路径） */
     var lastScanFolder: String?
         get() = prefs.getString(KEY_LAST_SCAN_FOLDER, null)
@@ -251,7 +261,7 @@ class AppSettings(context: Context) {
     private val gridFlows = HashMap<String, MutableStateFlow<Boolean>>()
 
     /** [page] 是否用宫格显示（"songs""favorites""playlists"） */
-    fun gridMode(page: String): StateFlow<Boolean> = gridFlow(page).asStateFlow()
+    fun gridMode(page: String): StateFlow<Boolean> = gridFlow(page) // 每次返回同一个实例，界面重组时不会重新订阅
 
     fun setGridMode(page: String, grid: Boolean) {
         prefs.edit { putBoolean(KEY_GRID_PREFIX + page, grid) }
@@ -310,6 +320,16 @@ class AppSettings(context: Context) {
     fun setShowLyricOffsetControls(show: Boolean) {
         prefs.edit { putBoolean(KEY_SHOW_OFFSET_CONTROLS, show) }
         _showLyricOffsetControls.value = show
+    }
+
+    private val _discCover = MutableStateFlow(prefs.getBoolean(KEY_DISC_COVER, false))
+
+    /** 播放页封面显示为转动的 CD（默认不启用） */
+    val discCover: StateFlow<Boolean> = _discCover.asStateFlow()
+
+    fun setDiscCover(on: Boolean) {
+        prefs.edit { putBoolean(KEY_DISC_COVER, on) }
+        _discCover.value = on
     }
 
     private val _showTags = MutableStateFlow(prefs.getBoolean(KEY_SHOW_TAGS, true))
@@ -483,6 +503,8 @@ class AppSettings(context: Context) {
         private const val KEY_EXTRACT_PLAYLIST = "extract_playlist"
         private const val KEY_EXTRACT_COVER = "extract_cover"
         private const val KEY_LAST_SCAN_FOLDER = "last_scan_folder"
+        private const val KEY_MIN_TRACK_SECONDS = "min_track_seconds"
+        private const val KEY_FULL_STORAGE_SCAN = "full_storage_scan"
         private const val KEY_EXCLUDED_FOLDERS = "excluded_folders"
         private const val KEY_SCAN_RULES_VERSION = "scan_rules_version"
         private const val KEY_SORT_ORDER = "sort_order"
@@ -493,6 +515,7 @@ class AppSettings(context: Context) {
         private const val KEY_SHOW_OFFSET_CONTROLS = "show_lyric_offset_controls"
         private const val KEY_KARAOKE = "karaoke_lyrics"
         private const val KEY_SHOW_TAGS = "show_song_tags"
+        private const val KEY_DISC_COVER = "disc_cover"
         private const val KEY_KARAOKE_SMART = "karaoke_smart_align"
         private const val KEY_ONLINE_LYRICS = "online_lyrics"
         private const val KEY_LYRICS_SERVER = "lyrics_server"

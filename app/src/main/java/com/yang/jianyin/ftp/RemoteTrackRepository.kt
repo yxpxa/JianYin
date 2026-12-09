@@ -165,12 +165,7 @@ class RemoteTrackRepository(
     suspend fun browse(serverId: Long, path: String): FtpFolder = withContext(Dispatchers.IO) {
         val server = servers.get(serverId) ?: throw IOException("服务器已删除")
         val dir = FtpServerStore.normalizePath(path)
-        val client = FtpConnector.connect(server)
-        val entries = try {
-            FtpConnector.list(client, dir)
-        } finally {
-            FtpConnector.close(client)
-        }
+        val entries = FtpPool.use(server) { client -> FtpConnector.list(client, dir) }
         val folders = entries.filter { it.isDirectory }
         val audio = entries.filter { !it.isDirectory && it.name.substringAfterLast('.', "").lowercase() in AUDIO_EXTENSIONS }
         val tracks = withContext(io) { register(serverId, audio) }
@@ -199,9 +194,8 @@ class RemoteTrackRepository(
      */
     suspend fun collect(serverId: Long, path: String): List<Track> = withContext(Dispatchers.IO) {
         val server = servers.get(serverId) ?: throw IOException("服务器已删除")
-        val client = FtpConnector.connect(server)
         val found = ArrayList<FtpEntry>()
-        try {
+        FtpPool.use(server) { client ->
             val queue = ArrayDeque(listOf(FtpServerStore.normalizePath(path)))
             var visited = 0
             while (queue.isNotEmpty() && found.size < MAX_RECURSIVE && visited < MAX_DIRS) {
@@ -212,8 +206,6 @@ class RemoteTrackRepository(
                     .let { found += it }
                 entries.filter { it.isDirectory }.forEach { queue.addLast(it.path) }
             }
-        } finally {
-            FtpConnector.close(client)
         }
         val tracks = withContext(io) { register(serverId, found.take(MAX_RECURSIVE)) }
         enrichTags(tracks)
@@ -232,15 +224,16 @@ class RemoteTrackRepository(
             track.artist?.let { "$dir/$it - ${track.title}.lrc" },
         ).distinct()
         return runCatching {
-            val client = FtpConnector.connect(server)
-            try {
+            FtpPool.use(server) { client ->
+                var found: ByteArray? = null
                 for (p in candidates) {
                     val out = ByteArrayOutputStream()
-                    if (client.retrieveFile(p, out) && out.size() > 0) return@runCatching out.toByteArray()
+                    if (client.retrieveFile(p, out) && out.size() > 0) {
+                        found = out.toByteArray()
+                        break
+                    }
                 }
-                null
-            } finally {
-                FtpConnector.close(client)
+                found
             }
         }.onSuccess { lyricsFailures.remove(server.id) }
             .onFailure { lyricsFailures[server.id] = System.currentTimeMillis() }
@@ -252,6 +245,7 @@ class RemoteTrackRepository(
 
     /** 删除服务器后调用：移除它的歌（数据库里的记录已随服务器级联删除） */
     fun forgetServer(serverId: Long) {
+        FtpPool.forget(serverId)
         val prefix = "${FtpUris.SCHEME}://$serverId/"
         publish(_tracks.value.filterValues { !it.path.startsWith(prefix) })
         synchronized(folderCache) { folderCache.keys.removeAll { it.startsWith("$serverId:") } }
@@ -360,6 +354,8 @@ class RemoteTrackRepository(
                         database.writableDatabase.execSQL("UPDATE remote_tracks SET tagged = 1 WHERE id = ?", arrayOf<Any>(-t.id))
                     }
                     if (pending.size >= 8 || System.currentTimeMillis() - lastPublish > 1500) flush()
+                    // 读完一首歇一下，给播放让出连接和带宽，也减轻服务器压力
+                    kotlinx.coroutines.delay(200)
                 }
             } finally {
                 flush()

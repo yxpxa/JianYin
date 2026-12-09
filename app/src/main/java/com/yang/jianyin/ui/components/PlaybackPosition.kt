@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.yang.jianyin.playback.PlayerUiState
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 
 /**
@@ -21,11 +22,15 @@ fun rememberPlaybackPosition(
 ): Long {
     var positionMs by remember { mutableLongStateOf(0L) }
     // 暂停时拖动进度条、点歌词跳转，也要立刻刷新（seekVersion 变化）
-    LaunchedEffect(state.isPlaying, state.currentTrackId, state.seekVersion, intervalMs) {
-        do {
-            positionMs = readPosition()
-            delay(intervalMs)
-        } while (state.isPlaying)
+    // 只在界面看得见时刷新：切到后台、锁屏后停止（以前后台也每 0.5 秒读一次，费电）
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(state.isPlaying, state.currentTrackId, state.seekVersion, intervalMs, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            do {
+                positionMs = readPosition()
+                delay(intervalMs)
+            } while (state.isPlaying)
+        }
     }
     return positionMs
 }

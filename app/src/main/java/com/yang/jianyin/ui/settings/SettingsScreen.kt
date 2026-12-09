@@ -188,6 +188,7 @@ fun SettingsScreen(
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     val asrConfig by vm.asrConfig.collectAsStateWithLifecycle()
     val showTags by vm.showTags.collectAsStateWithLifecycle()
+    val discCover by vm.discCover.collectAsStateWithLifecycle()
     val showOffsetControls by vm.showLyricOffsetControls.collectAsStateWithLifecycle()
     val karaoke by vm.karaokeLyrics.collectAsStateWithLifecycle()
     val karaokeSmart by vm.karaokeSmartAlign.collectAsStateWithLifecycle()
@@ -284,6 +285,11 @@ fun SettingsScreen(
                 title = "主题",
                 value = AppTheme.fromId(themeMode).label,
                 onClick = { showThemePicker = true },
+            )
+            SettingSwitch(
+                title = "封面显示为 CD 唱片",
+                checked = discCover,
+                onCheckedChange = vm::setDiscCover,
             )
             SettingSwitch(
                 title = "播放页显示歌曲标签",
@@ -446,6 +452,51 @@ fun SettingsScreen(
             // ---------------- 音乐库 ----------------
             SectionTitle("音乐库")
             SettingItem("重新扫描", value = "${tracks.size} 首", onClick = vm::rescan)
+            // 扫描参数
+            var fullScan by remember { mutableStateOf(vm.fullStorageScan) }
+            SettingSwitch(
+                title = "重新扫描时查整个手机（慢）",
+                checked = fullScan,
+                onCheckedChange = {
+                    fullScan = it
+                    vm.fullStorageScan = it
+                },
+            )
+            var minSeconds by remember { mutableStateOf(vm.minTrackSeconds) }
+            var showMinSeconds by remember { mutableStateOf(false) }
+            SettingItem("最短歌曲时长", value = "$minSeconds 秒", onClick = { showMinSeconds = true })
+            if (showMinSeconds) {
+                AlertDialog(
+                    onDismissRequest = { showMinSeconds = false },
+                    title = { Text("最短歌曲时长") },
+                    text = {
+                        Column {
+                            Text(
+                                "短于这个时长的音频（语音、提示音、铃声）不进曲库",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            listOf(10, 20, 30, 60, 90).forEach { sec ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            minSeconds = sec
+                                            vm.setMinTrackSeconds(sec)
+                                            showMinSeconds = false
+                                        }
+                                        .padding(vertical = 2.dp),
+                                ) {
+                                    RadioButton(selected = minSeconds == sec, onClick = null, modifier = Modifier.padding(end = 8.dp))
+                                    Text(if (sec == 30) "$sec 秒（默认）" else "$sec 秒")
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { showMinSeconds = false }) { Text("取消") } },
+                )
+            }
             // 扫描指定文件夹（含子文件夹）：新建的文件夹系统没收录时用。用简音自己的文件夹浏览（不弹系统"允许访问"）；
             // 浏览不了的手机才用系统文件夹选择器（只取路径，不需要长期授权）
             var showScanFolder by remember { mutableStateOf(false) }
@@ -591,6 +642,17 @@ fun SettingsScreen(
             SettingItem("使用说明", onClick = onOpenHelp)
             SettingItem("关于简音", value = "v${BuildConfig.VERSION_NAME}", onClick = { onOpenLegal(LegalDoc.ABOUT) })
             SettingItem("检查更新", onClick = vm::checkUpdate)
+            // 官方网站：下载最新版、看版本记录、反馈问题（地址和检查更新用的一致，换域名时跟着变）
+            val site by vm.officialSite.collectAsStateWithLifecycle()
+            SettingItem(
+                "官方网站",
+                value = site.removePrefix("https://").removePrefix("http://").trimEnd('/'),
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(site)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }.onFailure { vm.toast("没有找到浏览器，请手动打开 $site") }
+                },
+            )
 
             // 三个协议并排放在最后一行，均匀分布
             Row(

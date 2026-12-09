@@ -55,25 +55,32 @@ fun MiniPlayer(
         0f
     }
 
-    // 悬浮圆角卡片样式：四周留边，底部一条细进度线
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+    // 贴底、两侧靠边、无圆角；背景一直延伸到系统导航条下面，不留缝；顶部一条细进度线
+    Surface(
+        onClick = onOpen,
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Surface(
-            onClick = onOpen,
-            shape = RoundedCornerShape(16.dp),
-            tonalElevation = 4.dp,
-            shadowElevation = 6.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column {
-                Row(
-                    modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+        Column(Modifier.navigationBarsPadding()) {
+            // 细进度线（贴着迷你条顶边，整宽）
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+            Row(
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                     AlbumArt(trackId = state.currentTrackId, size = 44.dp, cornerRadius = 10.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -118,24 +125,6 @@ fun MiniPlayer(
                     IconButton(onClick = onQueue) {
                         Icon(painterResource(R.drawable.ic_queue), contentDescription = "播放队列")
                     }
-                }
-                // 细进度线
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .height(2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
             }
         }
     }

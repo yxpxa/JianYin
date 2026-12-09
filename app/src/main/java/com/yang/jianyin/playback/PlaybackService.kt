@@ -292,7 +292,8 @@ class PlaybackService : MediaSessionService() {
                     id != null && podcastHost?.isActive != true
                 if (!active) {
                     push.push(null, null)
-                    delay(1000)
+                    // 没开车载歌词或没连蓝牙：隔久一点再看（省电）
+                    delay(3000)
                     continue
                 }
                 if (id != loadedFor) {
@@ -314,7 +315,7 @@ class PlaybackService : MediaSessionService() {
                 val position = container.settings.lyricSync(id).lyricTimeAt(player.currentPosition)
                 val text = current.lines.getOrNull(current.indexAt(position))?.text?.trim()
                 push.push(text, subtitle)
-                delay(if (player.isPlaying) 300 else 1000)
+                delay(if (player.isPlaying) 300 else 2000)
             }
         }
     }
@@ -356,6 +357,8 @@ class PlaybackService : MediaSessionService() {
                 mediaItem?.mediaMetadata?.title?.toString(),
             )
             val id = mediaItem?.mediaId?.toLongOrNull() ?: return
+            // FTP 歌曲（id < 0）边下边播：锁屏时也要保持 Wi-Fi；本地歌只保持 CPU（更省电）
+            runCatching { (player as? ExoPlayer)?.setWakeMode(if (id < 0) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL) }
             container.settings.saveLastPlayed(id, 0L)
             recordedId = null
             if (player.playWhenReady) record(id)

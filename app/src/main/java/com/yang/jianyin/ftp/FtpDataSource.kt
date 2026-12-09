@@ -31,13 +31,16 @@ object FtpUris {
 
 /**
  * Media3 用的 FTP 数据源：边下边播，拖动进度条时用 REST 从对应位置续传。
- * 每次 open 建一个新连接（拖动时也一样），读完或关闭就断开，简单可靠。
+ * 连接从 [FtpPool] 借（每个服务器最多 2 个同时连接）；读完整段的连接还回去复用，中途关闭的直接断开。
  * 外面再包一层缓存（见 [FtpMedia]），播放过的部分不会重复下载。
  */
 @OptIn(UnstableApi::class)
 class FtpDataSource(private val servers: (Long) -> FtpServer?) : BaseDataSource(true) {
 
     private var client: FTPClient? = null
+    private var server: FtpServer? = null
+    /** 读到了这段数据的结尾（连接可以复用） */
+    private var reachedEnd = false
     private var stream: InputStream? = null
     private var uri: Uri? = null
     private var bytesRemaining = C.LENGTH_UNSET.toLong()
@@ -52,8 +55,10 @@ class FtpDataSource(private val servers: (Long) -> FtpServer?) : BaseDataSource(
             ?: throw IOException("FTP 服务器已删除")
         val path = FtpUris.path(dataSpec.uri)
         try {
-            val c = FtpConnector.connect(server)
+            val c = FtpPool.borrow(server)
             client = c
+            this.server = server
+            reachedEnd = false
             val size = sizes[dataSpec.uri.toString()] ?: FtpConnector.size(c, path).also {
                 if (it >= 0) sizes[dataSpec.uri.toString()] = it
             }
@@ -79,7 +84,10 @@ class FtpDataSource(private val servers: (Long) -> FtpServer?) : BaseDataSource(
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+        if (bytesRemaining == 0L) {
+            reachedEnd = true
+            return C.RESULT_END_OF_INPUT
+        }
         val toRead = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length else minOf(length.toLong(), bytesRemaining).toInt()
         val n = try {
             stream?.read(buffer, offset, toRead) ?: -1
@@ -90,9 +98,13 @@ class FtpDataSource(private val servers: (Long) -> FtpServer?) : BaseDataSource(
             if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
                 throw DataSourceException(EOFException(), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
             }
+            reachedEnd = true
             return C.RESULT_END_OF_INPUT
         }
-        if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= n
+        if (bytesRemaining != C.LENGTH_UNSET.toLong()) {
+            bytesRemaining -= n
+            if (bytesRemaining == 0L) reachedEnd = true
+        }
         bytesTransferred(n)
         return n
     }
@@ -109,11 +121,20 @@ class FtpDataSource(private val servers: (Long) -> FtpServer?) : BaseDataSource(
     }
 
     private fun closeQuietly() {
+        val c = client
+        val s = server
+        val hadStream = stream != null
         runCatching { stream?.close() }
         stream = null
-        // 没读完就关闭时服务器会回 426，不等它，直接断开
-        client?.let { FtpConnector.close(it) }
         client = null
+        server = null
+        if (c == null || s == null) {
+            c?.let { FtpConnector.close(it) }
+            return
+        }
+        // 读完了这段：确认传输结束后连接还能用；没读完就关闭时服务器会回 426，不等它，直接断开
+        val reusable = hadStream && reachedEnd && runCatching { c.completePendingCommand() }.getOrDefault(false)
+        FtpPool.giveBack(s, c, reusable)
     }
 
     class Factory(private val servers: (Long) -> FtpServer?) : DataSource.Factory {

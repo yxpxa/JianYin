@@ -81,14 +81,41 @@ class MediaStoreScanner(val context: Context) {
                 )
             }
         }
+        saveMetaCache()
         return result
     }
 
     /** 自己读到的标签和时长 */
     private class Meta(val durationMs: Long, val title: String?, val artist: String?, val album: String?)
 
-    /** 系统没读信息的文件，自己读过的结果（路径|大小 → 信息），避免每次扫描都读 */
-    private val metaCache = HashMap<String, Meta>()
+    /** 系统没读信息的文件，自己读过的结果（路径|大小 → 信息），存到文件里，重启后也不用重新读 */
+    private val metaCache: HashMap<String, Meta> by lazy { loadMetaCache() }
+    private var metaDirty = false
+    private val metaFile get() = java.io.File(context.filesDir, "scan_meta.tsv")
+
+    private fun loadMetaCache(): HashMap<String, Meta> {
+        val map = HashMap<String, Meta>()
+        runCatching {
+            metaFile.takeIf { it.isFile }?.forEachLine { line ->
+                val p = line.split('\t')
+                if (p.size >= 5) map[p[0]] = Meta(p[1].toLongOrNull() ?: 0L, p[2].ifEmpty { null }, p[3].ifEmpty { null }, p[4].ifEmpty { null })
+            }
+        }
+        return map
+    }
+
+    private fun saveMetaCache() {
+        if (!metaDirty) return
+        metaDirty = false
+        runCatching {
+            fun clean(v: String?) = v.orEmpty().replace('\t', ' ').replace('\n', ' ')
+            metaFile.bufferedWriter().use { w ->
+                for ((k, m) in metaCache) {
+                    w.write("${clean(k)}\t${m.durationMs}\t${clean(m.title)}\t${clean(m.artist)}\t${clean(m.album)}\n")
+                }
+            }
+        }
+    }
 
     /** 系统没读信息的文件自己读：小于 300 KB 的不读（不会是歌） */
     private fun metaOf(path: String, size: Long): Meta? {
@@ -110,6 +137,7 @@ class MediaStoreScanner(val context: Context) {
             }
         }.getOrNull() ?: Meta(0L, null, null, null)
         metaCache[key] = meta
+        metaDirty = true
         return meta
     }
 

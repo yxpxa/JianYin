@@ -136,7 +136,7 @@ object AiLyrics {
                 }
                 // 英文单词之间补空格
                 val prevText = cur.lastOrNull()?.text
-                if (prevText != null && prevText.last().isAsciiLetterOrDigit() && text.first().isAsciiLetterOrDigit()) text = " $text"
+                if (prevText?.lastOrNull()?.isAsciiLetterOrDigit() == true && text.firstOrNull()?.isAsciiLetterOrDigit() == true) text = " $text"
                 cur += LyricWord(w.beginMs, w.endMs, text)
                 curChars += text.count { !it.isWhitespace() }
                 if (endsWithBreak && curChars >= 4) flush()

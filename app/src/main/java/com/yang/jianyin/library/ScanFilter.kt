@@ -8,8 +8,12 @@ import com.yang.jianyin.data.Track
  */
 object ScanFilter {
 
-    /** 短于 30 秒的音频不算歌曲 */
+    /** 默认：短于 30 秒的音频不算歌曲 */
     const val MIN_DURATION_MS = 30_000L
+
+    /** 最短时长（设置 → 音乐库 → 最短歌曲时长 可改，启动时由 AppSettings 设置） */
+    @Volatile
+    var minDurationMs: Long = MIN_DURATION_MS
 
     /** 支持的格式：以 mp3 为主，兼容 flac 等常见格式 */
     private val SUPPORTED_EXTENSIONS = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav")
@@ -29,7 +33,7 @@ object ScanFilter {
     )
 
     fun accept(track: Track): Boolean {
-        if (track.durationMs < MIN_DURATION_MS) return false
+        if (track.durationMs < minDurationMs) return false
         val path = track.path.lowercase()
         val ext = path.substringAfterLast('.', "")
         if (ext !in SUPPORTED_EXTENSIONS) return false

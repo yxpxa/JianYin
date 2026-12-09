@@ -3,7 +3,6 @@ package com.yang.jianyin.ui.player
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -34,10 +33,10 @@ fun SpectrumBars(
     val count = barCount.coerceIn(1, SpectrumProcessor.BANDS)
     val bars = remember(count) { mutableStateListOf(*Array(count) { MIN_BAR }) }
 
-    // 只在显示时让处理器计算，不显示就停
-    DisposableEffect(spectrum) {
+    // 只在界面看得见时让处理器计算：不显示、切到后台、锁屏都停（省电）
+    androidx.lifecycle.compose.LifecycleStartEffect(spectrum) {
         spectrum.acquire()
-        onDispose { spectrum.release() }
+        onStopOrDispose { spectrum.release() }
     }
     LaunchedEffect(spectrum, count) {
         var last = 0L

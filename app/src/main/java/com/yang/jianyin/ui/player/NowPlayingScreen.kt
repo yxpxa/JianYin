@@ -119,6 +119,7 @@ fun NowPlayingScreen(
     val karaokeSmart by vm.karaokeSmartAlign.collectAsStateWithLifecycle()
     val asrConfig by vm.asrConfig.collectAsStateWithLifecycle()
     val showTags by vm.showTags.collectAsStateWithLifecycle()
+    val discCover by vm.discCover.collectAsStateWithLifecycle()
     var showAiLyrics by remember { mutableStateOf(false) }
     val aiConfig by vm.aiConfig.collectAsStateWithLifecycle()
     val queueSource by vm.queueSource.collectAsStateWithLifecycle()
@@ -318,12 +319,18 @@ fun NowPlayingScreen(
                         }
                     }
                 }
-                IconButton(onClick = { showLyricsSearch = true }, enabled = trackId != null && canChangeLyrics) {
+                // 右上角三个按钮：同样大小、同样往右挪 12dp，间距均匀且更紧凑
+                IconButton(
+                    onClick = { showLyricsSearch = true },
+                    enabled = trackId != null && canChangeLyrics,
+                    modifier = Modifier.offset(x = 12.dp).size(TOP_BUTTON),
+                ) {
                     Icon(painterResource(R.drawable.ic_find_replace), contentDescription = "换歌词")
                 }
-                IconButton(onClick = {
-                    scope.launch { pager.animateScrollToPage(if (showLyrics) PAGE_COVER else PAGE_LYRICS) }
-                }) {
+                IconButton(
+                    onClick = { scope.launch { pager.animateScrollToPage(if (showLyrics) PAGE_COVER else PAGE_LYRICS) } },
+                    modifier = Modifier.offset(x = 12.dp).size(TOP_BUTTON),
+                ) {
                     Icon(
                         painterResource(R.drawable.ic_lyrics),
                         contentDescription = if (showLyrics) "显示封面" else "显示歌词",
@@ -331,7 +338,7 @@ fun NowPlayingScreen(
                     )
                 }
                 Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.offset(x = 12.dp)) {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.offset(x = 12.dp).size(TOP_BUTTON)) {
                         Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "更多")
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -518,6 +525,18 @@ fun NowPlayingScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             val artSize = minOf(maxWidth, maxHeight - 24.dp).coerceAtLeast(0.dp)
+                            if (discCover) {
+                                // CD 唱片：播放时转动，暂停停在当前角度
+                                // 点唱臂播放/暂停，点唱片别处切到歌词
+                                DiscCover(
+                                    trackId = trackId,
+                                    size = artSize,
+                                    playing = state.isPlaying,
+                                    animate = !animationsDisabled(),
+                                    onArmTap = vm::togglePlay,
+                                )
+                                return@BoxWithConstraints
+                            }
                             // 播放时封面正常大小，暂停时稍微缩小（常见播放器的效果）
                             val artScale by animateFloatAsState(
                                 targetValue = if (state.isPlaying) 1f else 0.88f,
@@ -640,14 +659,7 @@ fun NowPlayingScreen(
                         },
                     )
                 }
-                // 播放队列
-                IconButton(onClick = { showQueue = true }, enabled = state.hasMedia) {
-                    Icon(
-                        painterResource(R.drawable.ic_queue),
-                        contentDescription = "播放队列",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                // 喜欢
                 IconButton(
                     onClick = { if (trackId != null) vm.toggleFavorite(trackId) },
                     enabled = trackId != null,
@@ -658,6 +670,18 @@ fun NowPlayingScreen(
                         contentDescription = if (isFavorite) "取消喜欢" else "喜欢",
                         tint = if (isFavorite) Color(0xFFE5484D) else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(26.dp),
+                    )
+                }
+                // 播放队列（最右边，和喜欢按钮对调过）
+                IconButton(
+                    onClick = { showQueue = true },
+                    enabled = state.hasMedia,
+                    modifier = Modifier.offset(x = 12.dp),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_queue),
+                        contentDescription = "播放队列",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -1030,6 +1054,9 @@ private fun TagLine(tags: List<String>, tagging: Boolean, onClick: () -> Unit) {
         }
     }
 }
+
+/** 播放页右上角按钮的大小（比默认 48dp 小一点，三个按钮更靠近） */
+private val TOP_BUTTON = 42.dp
 
 private const val PAGE_COVER = 0
 private const val PAGE_LYRICS = 1
