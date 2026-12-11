@@ -2,6 +2,9 @@
 
 一个只播放手机本地音乐的安卓播放器。免费、无广告；默认不联网，可选接入 DeepSeek AI。
 
+**官方网站：<https://music.apme.cn>**——下载最新版安装包、查看每个版本更新了什么、华为手机安装问题解答、AI 功能设置指引、意见反馈都在这里。官网连不上时，也可以在本仓库的 [Releases](https://github.com/yxpxa/JianYin/releases) 下载。
+
+- 下载安装：[官方网站](https://music.apme.cn) 或 [GitHub Releases](https://github.com/yxpxa/JianYin/releases)
 - 当前版本：见 `version.properties`
 - 更新日志：[CHANGELOG.md](CHANGELOG.md)，每个版本的详细说明在 [docs/releases](docs/releases)
 - 编译与安装：[docs/BUILD.md](docs/BUILD.md)
